@@ -62,13 +62,10 @@
     font-size: 0.875rem; font-weight: 500; line-height: 1.2; white-space: nowrap; user-select: none;
     transition: background-color 140ms, border-color 140ms, color 140ms, transform 90ms;
   }
-  .btn:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--line-2); }
   .btn:active:not(:disabled) { transform: translateY(1px) scale(0.985); }
   .btn:disabled { opacity: 0.45; }
   .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-  .btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); border-color: transparent; }
   .btn-ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
-  .btn-ghost:hover:not(:disabled) { color: var(--ink); border-color: transparent; }
   .btn-icon { width: var(--ctl); padding: 0; flex: none; }
   .btn-sm { min-height: 2rem; padding: 0 0.6rem; font-size: 0.8125rem; }
   .btn-sm.btn-icon { width: 2rem; padding: 0; }
@@ -90,7 +87,6 @@
     background: transparent; color: var(--ink-2); font-size: 0.8125rem; white-space: nowrap; transition: background-color 140ms, color 140ms;
   }
   [data-surface='crisp'] .chip { border-radius: var(--r); }
-  .chip:hover { color: var(--ink); background: var(--accent-soft); }
   .chip[aria-pressed='true'], .chip[aria-selected='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
   /* The squared exercise-book page every equation sits on. */
@@ -102,21 +98,190 @@
   .sheet-margin { border-inline-start: 2px solid var(--margin); margin-inline-start: 1.75rem; }
 
   .key {
-    display: flex; align-items: center; justify-content: center; min-width: 0; min-height: var(--key); padding: 0 0.15rem;
+    display: flex; align-items: center; justify-content: center; min-width: 0; min-height: var(--key-h, var(--key)); padding: 0 0.15rem;
     border: 1px solid var(--line); border-bottom-width: 2px; border-radius: var(--r); background: var(--surface); color: var(--ink);
-    font-size: 1rem; user-select: none; transition: background-color 120ms, transform 80ms, border-color 120ms;
+    font-size: 1rem; line-height: 1.2; user-select: none; transition: background-color 120ms, transform 80ms, border-color 120ms;
   }
-  .key:hover { background: var(--accent-soft); border-color: var(--line-2); }
   .key:active { transform: translateY(1px); border-bottom-width: 1px; background: var(--accent-soft); }
   .key-num { font-size: 1.3125rem; font-weight: 500; }
   .key-fn { background: var(--sunken); }
   .key-op { background: var(--accent-soft); color: var(--accent); font-size: 1.25rem; }
   .key-go { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-  .key-go:hover, .key-go:active { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+  .key-go:active { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
   .key .katex { font-size: 1.05em; }
 
   .range { width: 100%; height: 1.5rem; accent-color: var(--accent); direction: ltr; }
+
+  /* Only for a pointer that can hover: on touch screens the last thing tapped would stay lit. */
+  @media (hover: hover) {
+    .btn:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--line-2); }
+    .btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); border-color: transparent; }
+    .btn-ghost:hover:not(:disabled) { color: var(--ink); border-color: transparent; }
+    .chip:hover:not([aria-pressed='true'], [aria-selected='true']) { color: var(--ink); background: var(--accent-soft); }
+    .key:hover { background: var(--accent-soft); border-color: var(--line-2); }
+    .key-go:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+  }
 }
+
+/* ----------------------------------------------------------------- layout */
+/*
+ * The calculator fits the box it is given. Keys take their height from the box and never from what is typed,
+ * so they do not move under a finger. The display has the rest, also a fixed height: room for a fraction with its
+ * answer. Taller maths, messages and more buttons make do inside it (see useFit).
+ */
+.calc-box { container: calc / size; }
+.calc-stack { display: flex; flex-direction: column; flex-shrink: 0; max-height: 100cqh; }
+.calc-stack > .screen { height: min(calc(17.5rem + 5.4rem * max(0, var(--math, 1) - 1)), calc(100cqh - 13rem)); }
+.pad {
+  --rows: 5; --g: var(--gap); --room: calc(100cqh - 18.5rem - 5.4rem * max(0, var(--math, 1) - 1));
+  --key-h: clamp(36px, calc((var(--room) - 2.125rem - var(--rows) * var(--g)) / var(--rows)), var(--key));
+}
+.pad-quick { --rows: 6; }
+.pad-side { --room: 100cqh; --key-h: clamp(36px, calc((var(--room) - 2.125rem - var(--rows) * var(--g)) / var(--rows)), max(var(--key), 4rem)); }
+.pad-side { margin-top: auto; }
+.pad-scroll { max-height: calc(var(--rows) * (var(--key-h) + var(--g)) - var(--g)); overflow-y: auto; }
+
+.screen {
+  position: relative; display: grid; flex: 0 1 auto; min-height: 13.5rem; overflow-x: hidden; overflow-y: auto;
+  grid-template: 'tools' auto 'sheet' minmax(8.5rem, 1fr) 'actions' auto 'help' auto / minmax(0, 1fr);
+}
+.screen-tools { grid-area: tools; }
+.screen-sheet { grid-area: sheet; display: flex; min-height: 0; flex-direction: column; border-bottom-color: transparent; }
+.screen-actions { grid-area: actions; border-top: 1px solid var(--line); }
+.screen-actions > .scroll-inner { flex-wrap: wrap; }
+.screen-help { grid-area: help; border-top: 1px solid var(--line); }
+.screen:has(.screen-help) { grid-template-rows: auto minmax(clamp(6.5rem, var(--maths, 0px) + 3rem, 14rem), 1fr) auto auto; }
+.screen:has(.screen-help) .screen-body { gap: 0; padding-block: 0.375rem; }
+.screen-body { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: 0.5rem; padding: 1rem 1rem 0.75rem; font-size: calc(1.4rem * var(--math, 1) * var(--fit, 1)); }
+.screen-body > :first-child { flex: 0 1 auto; min-height: 2.25rem; margin-top: auto; }
+.screen-body > :last-child { flex: 0 1 auto; min-height: 2.25rem; margin-bottom: auto; }
+/* The answer's place is kept while it is empty, unless a message needs the room. */
+.screen:has(.screen-help) .screen-answer:has(> :empty) { min-height: 0; }
+.screen-body[data-snug] { gap: 0; padding-block: 0.25rem; }
+.screen-body[data-snug] > .screen-eq > .scroll-inner { padding-block: 0.25rem; }
+/* Side by side, for maths that is taller than it is wide. */
+.screen-body[data-inline] { flex-direction: row; column-gap: 0.5rem; }
+.screen-body[data-inline] > * { margin-block: 0; }
+.screen-body[data-inline] > .screen-eq { flex-shrink: 0; max-width: 100%; }
+.screen-body[data-inline] .katex { white-space: nowrap; }
+.screen-body[data-inline] > * > .scroll-inner { display: grid; align-content: safe center; }
+
+/* A box that scrolls. Where more is hidden the edge fades and carries an arrow to press: a cut answer must not look whole. */
+.scroll-frame { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; }
+.scroll-inner { --t: 0px; --b: 0px; --l: 0px; --rr: 0px; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: hidden; scroll-padding-inline: 1.5rem; }
+[data-cut~='t'] > .scroll-inner { --t: 1rem; overflow-y: auto; }
+[data-cut~='b'] > .scroll-inner { --b: 1rem; overflow-y: auto; }
+[data-cut~='l'] > .scroll-inner { --l: 1.5rem; }
+[data-cut~='r'] > .scroll-inner { --rr: 1.5rem; }
+.scroll-frame:not([data-cut='']) > .scroll-inner {
+  -webkit-mask: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--rr)), transparent), linear-gradient(transparent, #000 var(--t), #000 calc(100% - var(--b)), transparent);
+  -webkit-mask-composite: source-in;
+  mask: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--rr)), transparent), linear-gradient(transparent, #000 var(--t), #000 calc(100% - var(--b)), transparent);
+  mask-composite: intersect;
+}
+.scroll-arrow { position: absolute; z-index: 1; display: none; width: 1.5rem; height: min(2rem, 100%); place-items: center; cursor: pointer; }
+.scroll-arrow > i { display: grid; width: 1.125rem; height: 1.125rem; place-items: center; border-radius: 50%; background: var(--accent); color: var(--on-accent); font: 700 0.75rem/1 var(--font-sans); }
+[data-cut~='t'] > [data-side='t'], [data-cut~='b'] > [data-side='b'], [data-cut~='l'] > [data-side='l'], [data-cut~='r'] > [data-side='r'] { display: grid; }
+[data-side='l'], [data-side='r'] { top: 50%; translate: 0 -50%; }
+[data-side='l'] { left: 0; justify-items: start; }
+[data-side='r'] { right: 0; justify-items: end; }
+[data-side='t'] { right: var(--in, 0px); top: 0; justify-items: end; align-items: start; }
+[data-side='b'] { right: var(--in, 0px); bottom: 0; justify-items: end; align-items: end; }
+/* In a box one line high they stand side by side, so that none covers another. */
+[data-cut~='r'] { --in: 1.5rem; }
+[data-cut~='t'][data-cut~='b'] > [data-side='t'] { right: calc(var(--in, 0px) + 1.5rem); }
+
+.brief { display: none; }
+[data-brief] .words { display: none; }
+[data-brief] .brief { display: inline; }
+[data-brief] .copies { display: contents; }
+.scroll-inner[data-brief] { gap: 0.125rem; padding-inline-end: 0.25rem; }
+.scroll-inner[data-brief] .btn { flex: 0 1 auto; width: auto; min-width: 1.75rem; padding-inline: 0.3rem; }
+.screen:has([data-brief]) > .screen-tools { gap: 0.1875rem; padding-inline-end: 0; }
+.screen:has([data-brief]) > .screen-tools .rounded-full { padding-inline: 0.25rem; }
+.screen:has([data-brief]) > .screen-tools .btn-icon { width: 1.75rem; }
+/* On the narrowest displays the angle switch is tighter, and the M goes: the MR key says the same by not being greyed out. */
+@container calc (max-width: 21rem) and (max-height: 39rem) {
+  .screen-tools > [role='radiogroup'] button { padding-inline: 0.2rem; }
+  .screen:has([data-brief]) > .screen-tools > span.rounded-full { display: none; }
+  .screen-actions > .scroll-arrow { width: 1.125rem; }
+}
+
+@container calc (max-height: 39rem) {
+  .pad { --g: min(var(--gap), 0.375rem); --room: min(66cqh, calc(100cqh - 9.75rem - 3.2rem * max(0, var(--math, 1) - 1))); }
+  .pad-side { --room: 100cqh; }
+  .screen, .calc-stack > .screen { min-height: min(100cqh, 9rem); grid-template: 'tools actions' auto 'sheet sheet' minmax(6.375rem, 1fr) 'help help' auto / auto minmax(0, 1fr); }
+  .calc-stack { height: 100cqh; }
+  .calc-stack > .screen { flex-grow: 1; }
+  .screen-tools { padding-block: 0.1875rem; }
+  .screen-actions { border-top: 0; }
+  .screen-actions > .scroll-inner { flex-wrap: nowrap; padding-block: 0.1875rem; padding-inline-start: 0; scrollbar-width: none; }
+  .screen-actions > .scroll-inner > * { flex-shrink: 0; }
+  .screen-body, .screen-body[data-snug], .screen:has(.screen-help) .screen-body { gap: 0; padding: 0.125rem 1rem; font-size: calc(1.15rem * var(--math, 1) * var(--fit, 1)); }
+  .screen-body > :first-child { min-height: 1.75rem; }
+  .screen-body > .screen-eq > .scroll-inner, .screen-body[data-snug] > .screen-eq > .scroll-inner { padding-block: 0.0625rem; }
+  .screen-body > :last-child { min-height: 1.625rem; }
+  .screen-answer:has(> :empty) { min-height: 0 !important; }
+  .screen-answer > .scroll-inner { padding-block: 0.125rem; }
+  .screen-help { padding: 0.25rem; }
+  .screen-answer p { font-size: 0.8125rem; line-height: 1.2; }
+  .screen:has(.screen-help) { grid-template-rows: auto minmax(clamp(4.625rem, var(--maths, 0px) + 2.25rem, 9rem), 1fr) auto; }
+  .solo .screen-body { font-size: calc(clamp(1.15rem, 5.5cqh, 1.6rem) * var(--math, 1) * var(--fit, 1)); }
+  #calc-input { min-height: 2.125rem; }
+}
+/* Too short even for that: the six quick functions stay one tap away under f(x), and the keys scroll. */
+@container calc (max-height: 26rem) {
+  .pad { --g: min(var(--gap), 0.25rem); --room: min(62cqh, calc(100cqh - 9.75rem)); }
+  .pad-side { --room: 100cqh; }
+  .pad-quick { --rows: 5; }
+  .screen-wrap { min-height: min(9rem, 60cqh); }
+  .pad-quick > .quick { display: none; }
+  .pad:not(.pad-side) { flex-shrink: 1; min-height: 0; overflow-y: auto; }
+}
+/*
+ * With a mouse and no touch, what comes below the keys (the first examples, the history) matters more than a tall display:
+ * it is lower, though just as fixed, and as tall as on touch where the window has the height or the maths text is large.
+ */
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .calc-stack { height: auto; }
+  .calc-stack > .screen {
+    flex-grow: 0;
+    height: min(clamp(13.875rem + 9.9rem * max(0, var(--math, 1) - 1), 100cqh - 38rem, 17.5rem + 5.4rem * max(0, var(--math, 1) - 1)), 100cqh - 13rem);
+  }
+  @container calc (min-height: 39.001rem) { .calc-stack > .pad { --room: calc(100cqh - 14.875rem - 9.9rem * max(0, var(--math, 1) - 1)); } }
+  /* Its buttons share a row with the angle switch, which leaves the maths as much height as before. */
+  @container calc (39rem < height <= 55.5rem) {
+    .calc-stack > .screen { grid-template: 'tools actions' auto 'sheet sheet' minmax(8.5rem, 1fr) 'help help' auto / auto minmax(0, 1fr); }
+    .calc-stack > .screen:has(.screen-help) { grid-template-rows: auto minmax(clamp(5.75rem, var(--maths, 0px) + 3rem, 14rem), 1fr) auto; }
+    .calc-stack > .screen:has(.screen-help) .screen-body { padding-block: 0.125rem; }
+    .calc-stack .screen-help { padding: 0.25rem; }
+    .calc-stack .screen-actions { border-top: 0; }
+    .calc-stack .screen-actions > .scroll-inner { flex-wrap: nowrap; padding-inline-start: 0; scrollbar-width: none; }
+    .calc-stack .screen-actions > .scroll-inner > * { flex-shrink: 0; }
+  }
+}
+/* Large text on a low screen: the equation comes first, its tools after. */
+@container calc (max-height: 8.9rem) {
+  .screen { grid-template: 'sheet sheet' minmax(6.375rem, 1fr) 'tools actions' auto 'help help' auto / auto minmax(0, 1fr); }
+}
+
+@media (max-height: 700px) { .app-header { height: 3rem; } }
+/* Narrow phones, and wider ones at a large interface scale. */
+.app-header { container: head / inline-size; }
+@container head (max-width: 21.5rem) {
+  .brand { display: none; }
+  .app-header > [role='radiogroup'] button { padding-inline: 0.5rem; }
+}
+@container head (max-width: 16.5rem) { .app-header > [role='radiogroup'] button { padding-inline: 0.3rem; font-size: 0.75rem; } }
+
+/* Turned sideways: the header shares a column with the equation, so the keys or the graph get the full height. */
+.sideways { --share: 0.44; }
+.sideways .app-header { position: absolute; top: 0; inset-inline-start: 0.75rem; z-index: 1; width: calc((100% - 1.5rem) * var(--share)); height: 2.75rem; padding: 0; }
+.sideways.head-end .app-header { inset-inline: auto 0.75rem; }
+.sideways .brand { display: none; }
+.side-screen, .sideways .graph-page > div > :first-child { flex: none; width: calc(100% * var(--share)); }
+.side-screen { padding-top: 2.75rem; }
+.sideways .graph-page > div > :first-child { height: calc(100% - 2.75rem); margin-top: 2.75rem; }
 
 /* ------------------------------------------------------------------ maths */
 .math { direction: ltr; unicode-bidi: isolate; }
@@ -127,7 +292,7 @@
 
 .editable [data-k] { border-radius: 4px; cursor: pointer; transition: background-color 120ms, box-shadow 120ms; }
 .editable [data-k='num'], .editable [data-k='var'], .editable [data-k='fn'], .editable [data-k='slot'] { box-shadow: 0 0 0 0.12em transparent; }
-.editable [data-k]:hover:not(:has([data-k]:hover)) { background: var(--accent-soft); box-shadow: 0 0 0 0.12em var(--accent-soft); }
+@media (hover: hover) { .editable [data-k]:hover:not(:has([data-k]:hover)) { background: var(--accent-soft); box-shadow: 0 0 0 0.12em var(--accent-soft); } }
 .editable [data-k]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .editable [data-k='num'] { touch-action: pan-y; }
 /* KaTeX stacks invisible layout boxes over denominators, exponents and radicands. Let clicks through to the tokens. */
