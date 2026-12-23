@@ -1,7 +1,9 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { binomPdf, normalPdf } from '@/engine/numeric'
 import type { GraphPreset } from '@/data/bagrutFormulas/types'
 import { normalizeInput } from '@/engine/tokenizer'
+import type { VarDef } from '@/engine/variables'
 import { storage, uid } from './persist'
 import { useSettings } from './settings'
 import { numText, useVars } from './variables'
@@ -39,6 +41,8 @@ interface GraphStore {
   features: boolean
   stats: StatsState
   selected: string | null
+  /** What the equations looked like before a distribution took over the canvas. */
+  before: { view: View; lockAspect: boolean } | null
   past: GraphItem[][]
   future: GraphItem[][]
   /** `quiet` skips the undo stack, for changes that arrive many times per second. */
@@ -46,7 +50,14 @@ interface GraphStore {
   add: (src: string, patch?: Partial<GraphItem>) => string
   remove: (id: string) => void
   clear: () => void
-  checkpoint: () => void
+  /**
+   * `fresh` records a step even if the equations have not changed, for drags that move variables.
+   * `vars` also lets undo take back every variable set in the same go, for presets and links;
+   * call it before setting them.
+   */
+  checkpoint: (opts?: { fresh?: boolean; vars?: boolean }) => void
+  /** Remembers a variable's definition in the latest step, so undo can bring it back. */
+  keepVar: (name: string) => void
   undo: () => void
   redo: () => void
   select: (id: string | null) => void
@@ -56,6 +67,8 @@ interface GraphStore {
   zoom: (factor: number, at?: { x: number; y: number }) => void
   setOption: (patch: Partial<Pick<GraphStore, 'lockAspect' | 'piTicks' | 'grid' | 'features'>>) => void
   setStats: (patch: Partial<StatsState>) => void
+  /** Shows everything: the whole distribution, or the standard view. */
+  home: () => void
   loadPreset: (p: GraphPreset, replace?: boolean) => void
   replaceAll: (d: { items: GraphItem[]; view: View }) => void
 }
@@ -69,7 +82,56 @@ const nextColor = (items: GraphItem[]): number => {
   for (let c = 0; c < COLORS; c++) if (!items.some((i) => i.color === c)) return c
   return items.length % COLORS
 }
-const limitUnits = (u: number) => Math.min(1e8, Math.max(1e-9, u))
+const finite = (v: number, or: number) => (Number.isFinite(v) ? v : or)
+/**
+ * A view the renderer can handle. Far from the origin a pixel must stay well above the spacing
+ * of floating-point numbers, or grid lines and curves collapse onto each other.
+ */
+export function steady(v: View): View {
+  const [cx, cy] = [v.cx, v.cy].map((c) => Math.min(1e12, Math.max(-1e12, finite(c, 0))))
+  const limit = (u: number, c: number) => Math.min(1e8, Math.max(1e-9, Math.abs(c) * 1e-12, finite(u, HOME.ux)))
+  const [ux, uy] = [limit(v.ux, cx), limit(v.uy, cy)]
+  return v.ux === v.uy ? { cx, cy, ux: Math.max(ux, uy), uy: Math.max(ux, uy) } : { cx, cy, ux, uy }
+}
+
+/** Frames the whole distribution; the y axis needs its own scale because densities are tiny. */
+const statsFrame = (s: StatsState): [number, number, number, number] => {
+  if (s.mode === 'normal') { const top = normalPdf(s.mu, s.mu, s.sigma); return [s.mu - 4.4 * s.sigma, s.mu + 4.4 * s.sigma, -0.14 * top, 1.18 * top] }
+  const top = Math.max(...Array.from({ length: s.n + 1 }, (_, k) => binomPdf(s.n, s.p, k)))
+  return [-1.2, s.n + 1.2, -0.14 * top, 1.2 * top]
+}
+
+/** What variables were before a step changed them, by the undo step that precedes it; null if there was none. */
+type Defs = Record<string, VarDef | null>
+const driven = new WeakMap<GraphItem[], Defs | (() => Defs)>()
+/** The variables that differ from `then`, as they were; looked at once the code that sets them has run. */
+function changedSince(then: VarDef[]): () => Defs {
+  let found: Defs | null = null
+  const look = () => {
+    if (found) return found
+    const now = useVars.getState().defs
+    const old = (n: string) => then.find((d) => d.name === n) ?? null
+    return (found = Object.fromEntries([...new Set([...then, ...now].map((d) => d.name))].filter((n) => old(n) !== (now.find((d) => d.name === n) ?? null)).map((n) => [n, old(n)])))
+  }
+  queueMicrotask(look)
+  return look
+}
+/** Puts back the variables stored with a step and returns the present equations with the values they replace. */
+function swapVars(to: GraphItem[], now: GraphItem[]): GraphItem[] {
+  const entry = driven.get(to)
+  if (!entry) return now
+  // Used up: `to` is about to be the present, and later steps may start from it.
+  driven.delete(to)
+  const saved = typeof entry === 'function' ? entry() : entry
+  const { defs, playing } = useVars.getState()
+  const mine: Defs = Object.fromEntries(Object.keys(saved).map((n) => [n, defs.find((d) => d.name === n) ?? null]))
+  const kept = defs.flatMap((d) => (Object.hasOwn(saved, d.name) ? (saved[d.name] ?? []) : d))
+  const back = Object.entries(saved).flatMap(([n, d]) => (d && !mine[n] ? d : []))
+  useVars.setState({ defs: [...kept, ...back], playing: playing.filter((n) => !Object.hasOwn(saved, n)) })
+  const copy = [...now]
+  driven.set(copy, mine)
+  return copy
+}
 
 export const useGraph = create<GraphStore>()(
   persist(
@@ -84,9 +146,25 @@ export const useGraph = create<GraphStore>()(
       features: true,
       stats: STATS_DEFAULT,
       selected: null,
+      before: null,
       past: [],
       future: [],
-      checkpoint: () => set((s) => (s.past[s.past.length - 1] === s.items ? s : { past: [...s.past.slice(-60), s.items], future: [] })),
+      checkpoint: ({ fresh = false, vars = false } = {}) => {
+        const { past, items } = get()
+        const same = past.at(-1) === items
+        if (same && !fresh && !vars) return
+        const step = fresh || vars ? [...items] : items
+        set({ past: [...past.slice(same ? 0 : -60, same ? -1 : undefined), step], future: [] })
+        if (vars) driven.set(step, changedSince(useVars.getState().defs))
+      },
+      keepVar: (name) => {
+        const step = get().past.at(-1)
+        const def = useVars.getState().defs.find((d) => d.name === name)
+        if (!step || !def) return
+        const saved = driven.get(step) ?? {}
+        if (typeof saved === 'function') return
+        if (!Object.hasOwn(saved, name)) driven.set(step, { ...saved, [name]: def })
+      },
       update: (id, patch, quiet = false) => {
         if (!quiet) get().checkpoint()
         const clean = patch.src === undefined ? patch : { ...patch, src: normalizeInput(patch.src) }
@@ -103,13 +181,18 @@ export const useGraph = create<GraphStore>()(
         set((s) => ({ items: s.items.filter((i) => i.id !== id).map((i) => (i.between?.id === id ? { ...i, between: null } : i)), selected: s.selected === id ? null : s.selected }))
       },
       clear: () => { get().checkpoint(); set({ items: [], selected: null }) },
-      undo: () => set((s) => (s.past.length ? { items: s.past[s.past.length - 1], past: s.past.slice(0, -1), future: [s.items, ...s.future] } : s)),
-      redo: () => set((s) => (s.future.length ? { items: s.future[0], future: s.future.slice(1), past: [...s.past, s.items] } : s)),
+      undo: () => {
+        const { past, future, items } = get()
+        const to = past.at(-1)
+        if (to) set({ items: to, past: past.slice(0, -1), future: [swapVars(to, items), ...future] })
+      },
+      redo: () => {
+        const { past, future, items } = get()
+        const [to, ...rest] = future
+        if (to) set({ items: to, past: [...past, swapVars(to, items)], future: rest })
+      },
       select: (selected) => set({ selected }),
-      setView: (v) => set((s) => {
-        const next = { ...s.view, ...v }
-        return { view: { ...next, ux: limitUnits(next.ux), uy: limitUnits(next.uy) } }
-      }),
+      setView: (v) => set((s) => ({ view: steady({ ...s.view, ...v }) })),
       setSize: (w, h) => {
         const { pendingFit, fit, size } = get()
         if (w === size.w && h === size.h) return
@@ -120,22 +203,35 @@ export const useGraph = create<GraphStore>()(
         const { size, lockAspect } = get()
         if (!size.w || !size.h) { set({ pendingFit: y0 === undefined || y1 === undefined ? [x0, x1] : [x0, x1, y0, y1] }); return }
         const ux = (x1 - x0) / size.w
-        if (y0 === undefined || y1 === undefined) { set({ view: { cx: (x0 + x1) / 2, cy: 0, ux, uy: ux } }); return }
+        if (y0 === undefined || y1 === undefined) { set({ view: steady({ cx: (x0 + x1) / 2, cy: 0, ux, uy: ux }) }); return }
         const uy = (y1 - y0) / size.h
         const u = Math.max(ux, uy)
-        set({ view: { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ux: lockAspect ? u : ux, uy: lockAspect ? u : uy } })
+        set({ view: steady({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ux: lockAspect ? u : ux, uy: lockAspect ? u : uy }) })
       },
       zoom: (k, at) => set((s) => {
         const p = at ?? { x: s.view.cx, y: s.view.cy }
-        const [ux, uy] = [limitUnits(s.view.ux * k), limitUnits(s.view.uy * k)]
+        const { ux, uy } = steady({ ...s.view, ux: s.view.ux * k, uy: s.view.uy * k })
         // Keep the point under the pointer still.
-        return { view: { ux, uy, cx: p.x - (p.x - s.view.cx) * (ux / s.view.ux), cy: p.y - (p.y - s.view.cy) * (uy / s.view.uy) } }
+        return { view: steady({ ux, uy, cx: p.x - (p.x - s.view.cx) * (ux / s.view.ux), cy: p.y - (p.y - s.view.cy) * (uy / s.view.uy) }) }
       }),
       setOption: (patch) => set((s) => ({ ...patch, ...(patch.lockAspect ? { view: { ...s.view, uy: s.view.ux } } : {}) })),
-      setStats: (patch) => set((s) => ({ stats: { ...s.stats, ...patch } })),
+      setStats: (patch) => set((s) => {
+        const stats = { ...s.stats, ...patch }
+        const [was, is] = [s.stats.mode !== 'off', stats.mode !== 'off']
+        if (was === is) return { stats }
+        // A distribution needs a view of its own; the equations get theirs back afterwards.
+        return is ? { stats, before: { view: s.view, lockAspect: s.lockAspect } } : { stats, ...(s.before ?? { view: HOME, lockAspect: true }), before: null }
+      }),
+      home: () => {
+        const { stats, fit, setView } = get()
+        if (stats.mode === 'off') { setView(HOME); return }
+        set({ lockAspect: false })
+        fit(...statsFrame(stats))
+      },
       loadPreset: (p, replace = true) => {
         const g = get()
-        g.checkpoint()
+        // A preset brings its own a, b, m…; undo gives the student's back.
+        g.checkpoint({ vars: true })
         const items: GraphItem[] = replace ? [] : [...g.items]
         const made = p.exprs.map((src) => { const it = blank(src, nextColor(items)); items.push(it); return it })
         const first = made[0]
@@ -147,15 +243,16 @@ export const useGraph = create<GraphStore>()(
         }
         for (const [name, [v, min, max, step]] of Object.entries(p.sliders ?? {})) useVars.getState().setVar(name, numText(v), { min, max, step })
         if (p.angle) useSettings.getState().set({ angle: p.angle })
-        set({ items, selected: first?.id ?? null, lockAspect: true, piTicks: p.angle === 'RAD' && p.exprs.some((e) => /sin|cos|tan/.test(e)), stats: { ...g.stats, mode: 'off' } })
+        set({ items, selected: first?.id ?? null, lockAspect: true, piTicks: p.angle === 'RAD' && p.exprs.some((e) => /sin|cos|tan/.test(e)), stats: { ...g.stats, mode: 'off' }, before: null })
         const [a, b] = p.view ?? [-10, 10]
         get().fit(a, b)
       },
-      replaceAll: ({ items, view }) => set({ items, view, past: [], future: [], selected: null }),
+      // A distribution left open would hide the equations being loaded.
+      replaceAll: ({ items, view }) => set((s) => ({ items, view: steady(view), past: [], future: [], selected: null, before: null, ...(s.stats.mode === 'off' ? {} : { stats: { ...s.stats, mode: 'off' as const }, lockAspect: true }) })),
     }),
     {
       name: 'oc-graph', storage, version: 1,
-      partialize: ({ items, view, lockAspect, piTicks, grid, features, stats }) => ({ items, view, lockAspect, piTicks, grid, features, stats }),
+      partialize: ({ items, view, lockAspect, piTicks, grid, features, stats, before }) => ({ items, view, lockAspect, piTicks, grid, features, stats, before }),
     },
   ),
 )

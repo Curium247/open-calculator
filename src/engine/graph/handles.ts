@@ -12,7 +12,8 @@ export interface Handle {
   x: number
   y: number
   role: 'vertex' | 'center' | 'radius' | 'intercept' | 'slope' | 'point' | 'stretch'
-  drag: (x: number, y: number, round: (v: number) => number) => Edit
+  /** `roundX` differs from `round` when the axes have different scales. */
+  drag: (x: number, y: number, round: (v: number) => number, roundX?: (v: number) => number) => Edit
 }
 
 /** A number in the template: either a literal, or the name of a variable we may set instead. */
@@ -26,7 +27,8 @@ const leafOf = (n: Node, scope: Scope, sign = 1): Leaf | null => {
   return null
 }
 
-const s = (v: number): string => String(Number(v.toPrecision(10)))
+/** Always plain decimals: "1e-7" typed into an equation would read as 1·e − 7. */
+const s = (v: number): string => (v === 0 ? '0' : v.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 10 }))
 /** "+3", "-3" or "" for the tail of a sum. */
 const plus = (v: number, name?: string): string => (name ? ` + ${name}` : v === 0 ? '' : v < 0 ? ` - ${s(-v)}` : ` + ${s(v)}`)
 const minusIn = (axis: string, v: number, name?: string): string => (name ? `(${axis} - ${name})` : v === 0 ? axis : v < 0 ? `(${axis} + ${s(-v)})` : `(${axis} - ${s(v)})`)
@@ -52,12 +54,20 @@ const setLeaf = (l: Leaf, v: number, vars: Record<string, number>): Leaf => {
 }
 
 export function handlesFor(src: string, node: Node, scope: Scope, angle: AngleMode): Handle[] {
+  // The coordinates belong to the curve, whatever the calculator has stored under those names.
+  const values: Scope = Object.create(null)
+  const own = node.type === 'list' ? [] : node.type === 'tuple' ? ['t', 'θ'] : ['x', 'y', 't', 'θ']
+  for (const k in scope) if (!own.includes(k)) values[k] = scope[k]
+  return handlesIn(src, node, values, angle)
+}
+
+function handlesIn(src: string, node: Node, scope: Scope, angle: AngleMode): Handle[] {
   const points = pointHandles(src, node, scope)
   if (points.length) return points
-  if (node.type !== 'rel') return parabolaOrLine('', node, scope, angle)
+  if (node.type !== 'rel') return parabolaOrLine(src, '', node, scope, angle)
   if (node.op !== '=') return []
   const l = unparen(node.l)
-  if (l.type === 'var' && l.name === 'y') return parabolaOrLine(src.slice(0, node.r.span.start), node.r, scope, angle)
+  if (l.type === 'var' && l.name === 'y') return parabolaOrLine(src, src.slice(0, node.r.span.start), node.r, scope, angle)
   return circle(node.l, node.r, scope)
 }
 
@@ -70,9 +80,9 @@ function pointHandles(src: string, node: Node, scope: Scope): Handle[] {
     if (!x || !y) return []
     return [{
       id: `p${i}`, x: x.value, y: y.value, role: 'point',
-      drag: (px, py, round) => {
+      drag: (px, py, round, roundX = round) => {
         const vars: Record<string, number> = {}
-        const [nx, ny] = [setLeaf(x, round(px), vars), setLeaf(y, round(py), vars)]
+        const [nx, ny] = [setLeaf(x, roundX(px), vars), setLeaf(y, round(py), vars)]
         const put = (text: string, at: Span, l: Leaf) => (l.name ? text : text.slice(0, at.start) + s(l.value) + text.slice(at.end))
         // Replace the later span first so the earlier one stays valid.
         return { src: put(put(src, b.span, ny), a.span, nx), vars }
@@ -81,17 +91,21 @@ function pointHandles(src: string, node: Node, scope: Scope): Handle[] {
   })
 }
 
-function parabolaOrLine(head: string, body: Node, scope: Scope, angle: AngleMode): Handle[] {
+function parabolaOrLine(src: string, head: string, body: Node, scope: Scope, angle: AngleMode): Handle[] {
   // a(x − h)² + k
   const b = unparen(body)
   let sq = b
   let k: Leaf = { value: 0 }
+  let turned = 1
   if (b.type === 'bin' && (b.op === '+' || b.op === '-')) {
     const leaf = leafOf(b.r, scope)
     if (leaf && !(leaf.name && b.op === '-')) { k = b.op === '-' ? { value: -leaf.value } : leaf; sq = unparen(b.l) }
+    // k ± a(x − h)², the same thing the other way round.
+    const first = leaf ? null : leafOf(b.l, scope)
+    if (first) { k = first; sq = unparen(b.r); if (b.op === '-') turned = -1 }
   }
-  let a: Leaf = { value: 1 }
-  if (sq.type === 'neg') { a = { value: -1 }; sq = unparen(sq.arg) }
+  let a: Leaf = { value: turned }
+  if (sq.type === 'neg') { a = { value: -a.value }; sq = unparen(sq.arg) }
   if (sq.type === 'bin' && sq.op === '*') {
     const leaf = leafOf(sq.l, scope)
     if (leaf && !(leaf.name && a.value === -1)) { a = { ...leaf, value: leaf.value * a.value }; sq = unparen(sq.r) }
@@ -105,9 +119,9 @@ function parabolaOrLine(head: string, body: Node, scope: Scope, angle: AngleMode
     return [
       {
         id: 'vertex', x: h.value, y: k.value, role: 'vertex',
-        drag: (x, y, round) => {
+        drag: (x, y, round, roundX = round) => {
           const vars: Record<string, number> = {}
-          const [H, K] = [setLeaf(h, round(x), vars), setLeaf(k, round(y), vars)]
+          const [H, K] = [setLeaf(h, roundX(x), vars), setLeaf(k, round(y), vars)]
           return { src: text(a, H, K), vars }
         },
       },
@@ -137,12 +151,19 @@ function parabolaOrLine(head: string, body: Node, scope: Scope, angle: AngleMode
     const M: Leaf = named?.m ?? { value: m }
     const B: Leaf = named?.b ?? { value: q }
     const text = (mm: Leaf, bb: Leaf) => {
-      const f = mm.value === 0 && !mm.name ? '' : `${factor(mm.value, mm.name)}x`
+      // A bare "3" is no longer an equation with handles, so a level line written without "y =" stays 0x + 3.
+      const f = mm.value === 0 && !mm.name ? (head ? '' : '0x') : `${factor(mm.value, mm.name)}x`
       return head + (f ? f + plus(bb.value, bb.name) : bb.name ?? s(bb.value))
     }
     const handles: Handle[] = [{
       id: 'intercept', x: 0, y: q, role: 'intercept',
-      drag: (_x, y, round) => { const vs = {}; return { src: text(M, setLeaf(B, round(y), vs)), vars: vs } },
+      drag: (_x, y, round) => {
+        const vs = {}
+        const next = setLeaf(B, round(y), vs)
+        // x/2 + 1 keeps its x/2: only the number at the end changes.
+        const kept = named ? null : slopeText(src, body, q, scope)
+        return { src: kept === null ? text(M, next) : head + kept + plus(next.value), vars: vs }
+      },
     }]
     handles.push({
       id: 'slope', x: 1, y: q + m, role: 'slope',
@@ -160,15 +181,26 @@ function parabolaOrLine(head: string, body: Node, scope: Scope, angle: AngleMode
     return [{
       id: 'vertex', x: vx, y: c - (bb * bb) / (4 * aa), role: 'vertex',
       // Keep the expanded form: b = −2ah and c = k + ah².
-      drag: (x, y, round) => {
-        const [H, K] = [round(x), round(y)]
-        const [B, C] = [-2 * aa * H, K + aa * H * H].map((v) => Number(v.toPrecision(8)))
+      drag: (x, y, round, roundX = round) => {
+        const [H, K] = [roundX(x), round(y)]
+        const [B, C] = [-2 * aa * H, K + aa * H * H].map((v) => Number(v.toPrecision(12)))
         const bx = B === 0 ? '' : `${plus(B).replace(/(?<=[+-] )1$/, '')}x`
         return { src: `${head}${factor(aa)}x^2${bx}${plus(C)}` }
       },
     }]
   }
   return []
+}
+
+/** The text of the x part of a line whose constant, if any, is a plain number at its end. */
+function slopeText(src: string, body: Node, constant: number, scope: Scope): string | null {
+  if (body.type === 'paren' || !freeVars(body).has('x')) return null
+  const text = (n: Node) => src.slice(n.span.start, n.span.end)
+  if (body.type === 'bin' && (body.op === '+' || body.op === '-') && !freeVars(body.r).has('x')) {
+    const last = leafOf(body.r, scope, body.op === '-' ? -1 : 1)
+    return last && Math.abs(last.value - constant) < 1e-12 * Math.max(1, Math.abs(constant)) ? text(body.l) : null
+  }
+  return constant === 0 && !(body.type === 'bin' && (body.op === '+' || body.op === '-')) ? text(body) : null
 }
 
 /** mx + b where m and b are single numbers or variables. */
@@ -206,9 +238,9 @@ function circle(lhs: Node, rhs: Node, scope: Scope): Handle[] {
   return [
     {
       id: 'center', x: a.value, y: b.value, role: 'center',
-      drag: (x, y, round) => {
+      drag: (x, y, round, roundX = round) => {
         const vars: Record<string, number> = {}
-        return { src: text(setLeaf(a, round(x), vars), setLeaf(b, round(y), vars), right), vars }
+        return { src: text(setLeaf(a, roundX(x), vars), setLeaf(b, round(y), vars), right), vars }
       },
     },
     {
