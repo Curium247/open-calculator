@@ -161,6 +161,11 @@ describe('answers near a limit', () => {
       expect(solve('law-of-cosines', 'γ', { a: `sqrt(${k})`, b: '3', c: `sqrt(${k + 9})` }), String(k)).toEqual([90])
     }
   })
+  it('lengths copied with ten digits still give parallel vectors', () => {
+    expect(solve('vector-angle', 'θ', { D: '13', U: '3.605551275', V: '3.605551275' })).toEqual([0])
+    expect(solve('vector-angle', 'θ', { D: '-13', U: '3.605551275', V: '3.605551275' })).toEqual([180])
+    expect(solve('vector-angle', 'θ', { D: '13', U: '3.6055', V: '3.6055' })).toBe('INV_TRIG_DOMAIN')
+  })
   it('still finds the angle between vectors that are not parallel', () => {
     expect(solve('vector-angle', 'θ', { D: '6', U: '3', V: '4' })).toEqual([60])
     expect(solve('vector-angle', 'θ', { D: '0', U: '3', V: '4' })).toEqual([90])
@@ -176,6 +181,27 @@ describe('answers near a limit', () => {
   it('reads 1e-7 as a power of ten', () => {
     expect(solve('linear-equation', 'x', { a: '1', b: '0', c: '-1e-7' })).toEqual([-1e-7])
     expect(solve('linear-equation', 'x', { a: '1', b: '0', c: '2e' })).toEqual([Number((2 * Math.E).toPrecision(9))])
+  })
+})
+
+describe('a slip such as k = 10^11 does not hang the page', () => {
+  const quick = (run: () => unknown) => { const t = performance.now(); const out = run(); expect(performance.now() - t).toBeLessThan(2000); return out }
+  const big = '100000000000'
+  it.each([
+    ['combinations', 'n', { C: '35', k: big }], ['combinations', 'k', { C: '35', n: '10^12' }], ['binomial', 'n', { P: '0.5', p: '0.5', k: big }],
+    ['binomial', 'k', { P: '0.5', p: '0.5', n: big }], ['binomial', 'p', { P: '0.5', k: big, n: '10^12' }],
+  ] as const)('%s for %s', (id, u, given) => { expect(quick(() => solve(id, u, given))).toMatch(/NO_SOLUTION|OVERFLOW/) })
+  it('says that the number itself is too large', () => {
+    expect(quick(() => solve('combinations', 'C', { n: '10^12', k: big }))).toBe('OVERFLOW')
+    expect(quick(() => solve('binomial', 'P', { n: '10^12', k: big, p: '0.5' }))).toBe('OVERFLOW')
+  })
+  it('own formulas too', () => {
+    const f = asFormula({ id: 'my-1', title: 't', note: '', equation: 'C = nCr(n, k)', levels: [], tags: [] })
+    quick(() => { try { solveFor(f, 'n', { C: '35', k: big }, emptyEnv()) } catch (e) { expect(e).toBeInstanceOf(CalcError) } })
+  })
+  it('large selections that do fit are unchanged', () => {
+    expect(solve('combinations', 'C', { n: '10^12', k: '2' })).toEqual([Number((1e12 * (1e12 - 1) / 2).toPrecision(9))])
+    expect(solve('combinations', 'C', { n: '1000', k: '500' })).toEqual([2.70288241e299])
   })
 })
 
@@ -295,7 +321,8 @@ describe('own formulas', () => {
     }
     expect(own('v(x) = 2x').graph!.exprs).toEqual(['y = 2x'])
     // Real products stay solvable.
-    expect(own('a(b + c) = d').equation).toBeDefined(); expect(own('a(b) = a + 1').equation).toBeDefined()
+    expect(own('a(b + c) = d').equation).toBeDefined(); expect(own('a(b) = a + 1').equation).toBeDefined(); expect(own('a(b) = c').equation).toBeDefined()
+    expect(own('v(y) = 3y').graph).toBeUndefined(); expect(own('f(x) = 5').graph!.exprs).toEqual(['f(x) = 5'])
   })
   it('a formula for π keeps its letters', () => {
     const f = own('π = C/d')

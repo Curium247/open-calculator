@@ -1,5 +1,5 @@
 import type { Formula, FormulaVar } from '@/data/bagrutFormulas'
-import type { Node, RelNode } from '@/engine/ast'
+import { walk, type Node, type RelNode } from '@/engine/ast'
 import { CalcError, type ErrorCode } from '@/engine/errors'
 import { evalExact, evaluate, type Env } from '@/engine/evaluate'
 import { rational, type AngleMode } from '@/engine/exact'
@@ -56,11 +56,28 @@ function sides(eq: RelNode, name: string, x: number, values: Record<string, numb
 }
 const same = (p: [number, number] | null, tolerance: number) => !!p && Math.abs(p[0] - p[1]) <= tolerance * Math.max(Math.abs(p[0]), Math.abs(p[1]))
 
+/** Functions that take the same time for every argument. */
+const QUICK = new Set(['sqrt', 'cbrt', 'root', 'abs', 'ln', 'log', 'log2', 'exp', 'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos', 'arctan'])
+
+/** nCr multiplies its way up step by step, so a slip such as k = 10^11 would hang the page. From about 1100 steps on the result is too large anyway. */
+function refuseEndlessChoices(eq: RelNode, values: Record<string, number>, env: Env): void {
+  walk(eq, (x) => {
+    if (x.type !== 'call' || x.fn !== 'nCr') return
+    let n: unknown, k: unknown
+    try { [n, k] = x.args.map((a) => evaluate(a, { ...env, vars: values, exact: {}, broken: {} })) } catch { return }
+    if (typeof n === 'number' && typeof k === 'number' && Math.min(k, n - k) > 1100) throw new CalcError('OVERFLOW')
+  })
+}
+
 /** What happens when the unknown drops out: 0·x = 0 is true for every value, 0·x = 1 for none. */
 function withoutUnknown(eq: RelNode, v: FormulaVar, values: Record<string, number>, env: Env): 'any' | 'none' | null {
   const { min, max } = limits(v, env.angle)
-  // The very large and very small probes tell a coefficient of 0 from one that is merely tiny.
-  const probes = v.integer ? [min, min + 1, min + 4, min + 9, 1e15] : Number.isFinite(max) ? [0.13, 0.47, 0.81].map((k) => min + k * (max - min)) : [1e-150, 1.37, 47.1, 1290, 1e150]
+  // The very large and very small probes tell a coefficient of 0 from one that is merely tiny. Functions
+  // that count up to their argument, such as nCr or a sum, would never finish with the large one.
+  let counts = false
+  walk(eq, (n) => { if (n.type === 'fact' || (n.type === 'call' && !QUICK.has(n.fn))) counts = true })
+  const large = counts ? [] : [v.integer ? 1e15 : 1e150]
+  const probes = v.integer ? [min, min + 1, min + 4, min + 9, ...large] : Number.isFinite(max) ? [0.13, 0.47, 0.81].map((k) => min + k * (max - min)) : [1e-150, 1.37, 47.1, 1290, ...large]
   const at = probes.map((x) => sides(eq, v.name, x, values, env))
   if (at.every((p) => same(p, 1e-13))) return 'any'
   return at.every((p) => p && p[0] === at[0]![0] && p[1] === at[0]![1]) ? 'none' : null
@@ -70,10 +87,10 @@ function withoutUnknown(eq: RelNode, v: FormulaVar, values: Record<string, numbe
  * The angle 0, 90° or 180° when the equation holds there. Rounding hides these from the solver: with
  * |u| = |v| = √13 the cosine comes out a hair above or below 1, so it finds nothing, or 0.000001°.
  */
-function landmark(eq: RelNode, v: FormulaVar, values: Record<string, number>, env: Env): number | null {
+function landmark(eq: RelNode, v: FormulaVar, values: Record<string, number>, env: Env, tolerance = 1e-14): number | null {
   if (!v.angle) return null
   const half = HALF[env.angle]
-  return [half / 2, ...(v.flat ? [0, half] : [])].find((x) => same(sides(eq, v.name, x, values, env), 1e-14)) ?? null
+  return [half / 2, ...(v.flat ? [0, half] : [])].find((x) => same(sides(eq, v.name, x, values, env), tolerance)) ?? null
 }
 
 /** A short solution for such an angle: the numbers put in, and the angle that makes them true. */
@@ -108,6 +125,7 @@ export function solveFor(f: Formula, unknown: string, given: Record<string, stri
   const equation = f.rearranged?.[unknown] ?? f.equation!
   const eq = parse(equation, new Set(f.vars.map((v) => v.name))).node
   if (eq?.type !== 'rel') throw new CalcError('SYNTAX', undefined, { token: equation })
+  refuseEndlessChoices(eq, values, env)
   const without = withoutUnknown(eq, target, values, env)
   if (without === 'any') return { kind: 'any' }
   if (without === 'none') throw new CalcError('NO_SOLUTION', undefined, { name: unknown })
@@ -129,8 +147,11 @@ export function solveFor(f: Formula, unknown: string, given: Record<string, stri
     const off = result.solutions.map((s) => Math.abs(s.value - (special ?? NaN)) / half)
     if (special !== null && off.every((d) => d < 1e-5) && (off.length > 1 || off[0] > 1e-12)) result = atLandmark(eq, unknown, special, texts, env)
   } catch (e) {
-    if (special === null || !(e instanceof CalcError)) throw e
-    result = atLandmark(eq, unknown, special, texts, env)
+    if (!(e instanceof CalcError)) throw e
+    // A cosine of 1.0000000001 comes from lengths copied with ten digits, and can only mean 1.
+    const x = special ?? (e.code === 'INV_TRIG_DOMAIN' ? landmark(eq, target, values, env, 1e-9) : null)
+    if (x === null) throw e
+    result = atLandmark(eq, unknown, x, texts, env)
   }
 
   const { min, max, open } = limits(target, env.angle)
