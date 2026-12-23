@@ -2,6 +2,7 @@ import { Copy, Download, FolderInput, Plus, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { fmt, useT } from '@/i18n'
 import { download } from '@/lib/actions'
+import { useBack } from '@/lib/back'
 import { useCalc } from '@/store/calculator'
 import { useGraph } from '@/store/graph'
 import { useUi } from '@/store/ui'
@@ -17,6 +18,7 @@ export function WorkspacesDrawer() {
   const file = useRef<HTMLInputElement>(null)
   const [asking, setAsking] = useState<string | null>(null)
   const notify = useUi((s) => s.notify)
+  useBack(open && asking !== null, () => setAsking(null))
   const nameOf = (n: string) => n || t.work.untitled
   return (
     <Drawer open={open} title={t.work.title} onClose={() => useUi.getState().open(null)}>
@@ -32,7 +34,7 @@ export function WorkspacesDrawer() {
               </div>
               <div className="flex items-center gap-1 ps-1.5 text-xs text-ink-2">
                 <span className="me-auto">{fmt(t.work.items, { h: on ? lines : w.data.calc.entries.length, g: on ? plots : w.data.graph.items.length })}</span>
-                <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label={t.work.export} title={t.work.export} onClick={() => download(`${nameOf(w.name).replace(/[\\/:*?"<>|]+/g, '-')}.json`, exportJson(w), 'application/json')}><Download size={15} /></button>
+                <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label={t.work.export} title={t.work.export} onClick={() => void download(`${nameOf(w.name).replace(/[\\/:*?"<>|]+/g, '-')}.json`, exportJson(w), 'application/json')}><Download size={15} /></button>
                 {list.length > 1 && <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label={t.common.remove} title={t.common.remove} onClick={() => setAsking(w.id)}><Trash2 size={15} /></button>}
               </div>
               {asking === w.id && (

@@ -33,7 +33,7 @@ export function HistoryTape({ className = '' }: { className?: string }) {
 
   const save = (kind: 'md' | 'csv' | 'tex') => {
     const rows = entries.map((e) => ({ entry: e, line: results.get(e.id) })).filter((r): r is { entry: Entry; line: LineResult } => !!r.line)
-    download(`open-calculator-history.${kind}`, exportHistory(kind, rows, format, t), { md: 'text/markdown', csv: 'text/csv', tex: 'application/x-tex' }[kind])
+    void download(`open-calculator-history.${kind}`, exportHistory(kind, rows, format, t), { md: 'text/markdown', csv: 'text/csv', tex: 'application/x-tex' }[kind])
   }
 
   return (

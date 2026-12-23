@@ -7,7 +7,7 @@ import { sliderCandidates } from '@/engine/graph/classify'
 import { nameLatex, toLatex } from '@/engine/latex'
 import { parse } from '@/engine/parser'
 import { useT } from '@/i18n'
-import { inspect } from '@/lib/actions'
+import { inspect, openSharedGraph } from '@/lib/actions'
 import { useGraph, type GraphItem } from '@/store/graph'
 import { useSettings } from '@/store/settings'
 import { currentEnv, defaultSlider, useEnv, useVars } from '@/store/variables'
@@ -40,6 +40,8 @@ export function ExpressionList() {
   const add = () => {
     const src = draft.trim()
     if (!src) return
+    // A pasted share link opens the graph it holds.
+    if (openSharedGraph(src)) { setDraft(''); return }
     const a = assignment(src)
     if (a) {
       const n = Number(a.expr)

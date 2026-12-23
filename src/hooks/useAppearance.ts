@@ -1,4 +1,5 @@
 import { useLayoutEffect } from 'react'
+import { native, NATIVE } from '@/lib/platform'
 import { useSettings } from '@/store/settings'
 import { inkOn, legibleAccent, THEMES } from '@/themes'
 
@@ -18,6 +19,8 @@ export function useAppearance(): void {
       el.style.setProperty('--on-accent', inkOn(a))
       el.style.setProperty('--accent-soft', `color-mix(in srgb, ${a} 16%, var(--surface))`)
     } else for (const p of ['--accent', '--on-accent', '--accent-soft']) el.style.removeProperty(p)
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(el).getPropertyValue('--bg').trim())
+    const bg = getComputedStyle(el).getPropertyValue('--bg').trim()
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg)
+    if (NATIVE) void native().then((n) => n.paintBars(info.dark, bg)).catch(() => {})
   }, [lang, theme, accent, density, surface, uiScale, motion])
 }

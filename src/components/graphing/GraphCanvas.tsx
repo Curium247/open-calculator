@@ -10,7 +10,8 @@ import { useSettings } from '@/store/settings'
 import { useUi } from '@/store/ui'
 import { currentEnv, useVars } from '@/store/variables'
 import { Menu } from '../common/Menu'
-import { exportGraph } from './exportGraph'
+import { NATIVE } from '@/lib/platform'
+import { exportGraph, shareImage } from './exportGraph'
 import { buildScene, readPalette, type Built, type Grip } from './scene'
 
 interface Hover { x: number; y: number; px: number; py: number; color: string; kind: FeatureKind | null; role: Grip['role'] | null; label: string }
@@ -262,7 +263,8 @@ export function GraphCanvas({ className = '' }: { className?: string }) {
     if (run) { e.preventDefault(); e.stopPropagation(); run() }
   }
   const home = () => { const s = useGraph.getState(); if (s.stats.mode === 'off') s.setView(HOME); else s.setStats({}) }
-  const save = (kind: 'png' | 'svg') => { void exportGraph(kind, clear).then(() => useUi.getState().notify(t.graph.exported)) }
+  const save = (kind: 'png' | 'svg') => { void exportGraph(kind, clear).then((saved) => { if (saved && !NATIVE) useUi.getState().notify(t.graph.exported) }) }
+  const shareLabel = NATIVE ? t.graph.shareLink : t.graph.share
 
   const scale = useGraph((s) => s.view)
   const w = useGraph((s) => s.size.w)
@@ -298,9 +300,9 @@ export function GraphCanvas({ className = '' }: { className?: string }) {
         />
         <Menu
           className={tool} label={t.graph.exportAs} trigger={<Download size={18} />}
-          items={[{ label: t.graph.png, onSelect: () => save('png') }, { label: t.graph.svg, onSelect: () => save('svg') }, { label: t.graph.transparent, checked: clear, onSelect: () => setClear(!clear) }, { label: t.graph.share, onSelect: shareGraph }]}
+          items={[{ label: t.graph.png, onSelect: () => save('png') }, { label: t.graph.svg, onSelect: () => save('svg') }, { label: t.graph.transparent, checked: clear, onSelect: () => setClear(!clear) }, NATIVE && { label: t.graph.shareImage, onSelect: () => void shareImage(clear, t.graph.shareImage) }, { label: shareLabel, onSelect: shareGraph }]}
         />
-        <button type="button" className={`${tool} max-sm:hidden`} aria-label={t.graph.share} title={t.graph.share} onClick={shareGraph}><Link2 size={18} /></button>
+        <button type="button" className={`${tool} max-sm:hidden`} aria-label={shareLabel} title={shareLabel} onClick={shareGraph}><Link2 size={18} /></button>
       </div>
     </div>
   )

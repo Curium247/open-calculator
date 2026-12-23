@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useBack } from '@/lib/back'
+import { insets } from '@/lib/insets'
 
 export interface MenuItem { label: string; icon?: ReactNode; onSelect: () => void; danger?: boolean; checked?: boolean; disabled?: boolean }
 interface Props { label: string; trigger: ReactNode; items: (MenuItem | false | null)[]; className?: string }
@@ -11,6 +13,7 @@ export function Menu({ label, trigger, items, className = 'btn btn-ghost btn-ico
   const list = useRef<HTMLDivElement>(null)
   const shown = items.filter((i): i is MenuItem => !!i)
 
+  useBack(open, () => setOpen(false))
   useLayoutEffect(() => {
     const [b, l] = [button.current, list.current]
     if (!open || !b || !l) return
@@ -18,7 +21,8 @@ export function Menu({ label, trigger, items, className = 'btn btn-ghost btn-ico
     const rtl = document.documentElement.dir === 'rtl'
     const [w, h] = [l.offsetWidth, l.offsetHeight]
     l.style.left = `${Math.min(Math.max(8, rtl ? r.left : r.right - w), innerWidth - w - 8)}px`
-    l.style.top = `${r.bottom + h + 6 > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6}px`
+    const safe = insets()
+    l.style.top = `${r.bottom + h + 6 > innerHeight - safe.bottom ? Math.max(8 + safe.top, r.top - h - 6) : r.bottom + 6}px`
     l.querySelector<HTMLElement>('button:not(:disabled)')?.focus()
   }, [open])
   useEffect(() => {
