@@ -92,7 +92,8 @@ function recalled(m: number): string {
   const { input } = useCalc.getState()
   const before = input.slice(0, selection.start)
   const after = input.slice(Math.max(selection.start, selection.end))
-  const part = /(?:^|[^\p{L}\d_.])(?:\d+\.?\d*|\.\d+)E[+-]?$/u.test(before) ? /^-?\d+$/.test(text) && !(m < 0 && /-$/.test(before)) : /_$/.test(before)
+  if (/(?:^|[^\p{L}\d_.])(?:\d+\.?\d*|\.\d+)E[+-]?$/u.test(before) && /^-?\d+$/.test(text) && !(m < 0 && /-$/.test(before))) return text
+  const part = /_$/.test(before)
   return (!part && m < 0) || (!part && /[\p{L}\d.∞)\]!%°']$/u.test(before)) || /^[\p{L}\d._∞]/u.test(after) ? `(${text})` : text
 }
 

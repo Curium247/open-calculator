@@ -126,15 +126,14 @@
 /* ----------------------------------------------------------------- layout */
 /*
  * The calculator fits the box it is given. Keys take their height from the box and never from what is typed,
- * so they do not move under a finger, and the equation, its answer and the input line always keep a place.
- * Only maths too tall for that place (--need, from useFit) takes height from the keys, down to 36px each.
+ * so they do not move under a finger. The display has the rest, also a fixed height: room for a fraction with its
+ * answer. Taller maths, messages and more buttons make do inside it (see useFit).
  */
 .calc-box { container: calc / size; }
 .calc-stack { display: flex; flex-direction: column; flex-shrink: 0; max-height: 100cqh; }
-/* As tall as one line with its answer and buttons, so the keys below do not jump when those come and go. */
-.calc-stack > .screen { min-height: min(calc(17.5rem + 3.9rem * max(0, var(--math, 1) - 1)), calc(100cqh - 13rem)); }
+.calc-stack > .screen { height: min(calc(17.5rem + 5.4rem * max(0, var(--math, 1) - 1)), calc(100cqh - 13rem)); }
 .pad {
-  --rows: 5; --g: var(--gap); --left: calc(100cqh - var(--need, 0px) - 0.75rem); --room: min(var(--left), calc(100cqh - 18.5rem - 3.9rem * max(0, var(--math, 1) - 1)));
+  --rows: 5; --g: var(--gap); --room: calc(100cqh - 18.5rem - 5.4rem * max(0, var(--math, 1) - 1));
   --key-h: clamp(36px, calc((var(--room) - 2.125rem - var(--rows) * var(--g)) / var(--rows)), var(--key));
 }
 .pad-quick { --rows: 6; }
@@ -191,18 +190,18 @@
 [data-cut~='b']::after { content: '↓'; right: 0; top: auto; bottom: 0; }
 
 @container calc (max-height: 39rem) {
-  .pad { --g: min(var(--gap), 0.375rem); --room: min(var(--left), 66cqh, calc(100cqh - 9.75rem - 3.2rem * max(0, var(--math, 1) - 1))); }
+  .pad { --g: min(var(--gap), 0.375rem); --room: min(66cqh, calc(100cqh - 9.75rem - 3.2rem * max(0, var(--math, 1) - 1))); }
   .pad-side { --room: 100cqh; }
   .screen, .calc-stack > .screen { min-height: min(100cqh, 9rem); grid-template: 'tools actions' auto 'sheet sheet' minmax(6.375rem, 1fr) 'help help' auto / auto minmax(0, 1fr); }
-  .calc-stack:only-child { height: 100cqh; }
-  .calc-stack:only-child > .screen { flex-grow: 1; }
+  .calc-stack { height: 100cqh; }
+  .calc-stack > .screen { flex-grow: 1; }
   .screen-tools { padding-block: 0.1875rem; }
   .screen-actions { border-top: 0; }
   .screen-actions > .scroll-inner { flex-wrap: nowrap; padding-block: 0.1875rem; padding-inline-start: 0; scrollbar-width: none; }
   .screen-actions > .scroll-inner > * { flex-shrink: 0; }
-  .screen-body, .screen:has(.screen-help) .screen-body { gap: 0; padding: 0.125rem 1rem; font-size: calc(1.15rem * var(--math, 1) * var(--fit, 1)); }
+  .screen-body, .screen-body[data-snug], .screen:has(.screen-help) .screen-body { gap: 0; padding: 0.125rem 1rem; font-size: calc(1.15rem * var(--math, 1) * var(--fit, 1)); }
   .screen-body > :first-child { min-height: 1.75rem; }
-  .screen-eq > .scroll-inner { padding-block: 0.0625rem; }
+  .screen-body > .screen-eq > .scroll-inner, .screen-body[data-snug] > .screen-eq > .scroll-inner { padding-block: 0.0625rem; }
   .screen-body > :last-child { min-height: 1.625rem; }
   .screen-answer:has(> :empty) { min-height: 0 !important; }
   .screen-answer > .scroll-inner { padding-block: 0.125rem; }
@@ -214,10 +213,10 @@
 }
 /* Too short even for that: the six quick functions stay one tap away under f(x), and the keys scroll. */
 @container calc (max-height: 26rem) {
-  .pad { --g: min(var(--gap), 0.25rem); --room: min(var(--left), 62cqh, calc(100cqh - 9.75rem)); }
+  .pad { --g: min(var(--gap), 0.25rem); --room: min(62cqh, calc(100cqh - 9.75rem)); }
   .pad-side { --room: 100cqh; }
   .pad-quick { --rows: 5; }
-  .screen-wrap { min-height: max(min(9rem, 60cqh), min(var(--need, 0px), 66cqh)); }
+  .screen-wrap { min-height: min(9rem, 60cqh); }
   .pad-quick > .quick { display: none; }
   .pad:not(.pad-side) { flex-shrink: 1; min-height: 0; overflow-y: auto; }
 }
