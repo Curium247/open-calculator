@@ -1,4 +1,4 @@
-import type { Node, Span } from './ast'
+import { unparen, type Node, type Span } from './ast'
 import { TRIG } from './names'
 
 const GREEK_TEX: Record<string, string> = {
@@ -10,7 +10,7 @@ export function nameLatex(name: string): string {
   const m = /^([A-Za-z\u0391-\u03c9∞]+?)(?:_([A-Za-z0-9]+)|(\d+))?$/.exec(name)
   const base = m?.[1] ?? name
   const sub = m?.[2] ?? m?.[3]
-  const b = GREEK_TEX[base] ?? (base.length > 1 ? `\\mathrm{${base}}` : base)
+  const b = Object.hasOwn(GREEK_TEX, base) ? GREEK_TEX[base] : (base.length > 1 ? `\\mathrm{${base}}` : base)
   return sub ? `${b}_{${sub}}` : `${b} `.trimEnd() + (b.startsWith('\\') && !b.endsWith('}') ? ' ' : '')
 }
 
@@ -22,7 +22,9 @@ const prec = (n: Node): number => {
     case 'rel': case 'chain': case 'list': return 0
     case 'bin': return n.op === '+' || n.op === '-' ? 1 : n.op === '^' ? 4 : n.op === '/' ? 3 : 2
     case 'neg': case 'pos': return 1.5
-    case 'call': return ['sum', 'prod', 'int', 'lim'].includes(n.fn) ? 1.5 : 5
+    // 1.5E3 is drawn as a product, 1.5 × 10³.
+    case 'num': return /e/i.test(n.raw) ? 2 : 5
+    case 'call': return ['sum', 'prod', 'int', 'lim'].includes(n.fn) ? 1.5 : n.fn === 'inv' || n.fn === 'transpose' ? 4 : 5
     default: return 5
   }
 }
@@ -41,7 +43,13 @@ export function toLatex(root: Node, interactive = false): string {
   const wrap = (n: Node, min: number): string => (prec(n) < min ? `\\left(${tx(n)}\\right)` : tx(n))
   const bare = (n: Node): string => (n.type === 'paren' && n.closed ? bare(n.arg) : tx(n))
   const startsNumeric = (n: Node): boolean =>
-    n.type === 'num' ? true : n.type === 'bin' && n.op !== '/' ? startsNumeric(n.l) : n.type === 'fact' || n.type === 'percent' || n.type === 'degree' ? startsNumeric(n.arg) : false
+    n.type === 'num' ? true : n.type === 'bin' ? startsNumeric(n.l) && (n.op !== '/' || startsNumeric(n.r)) : n.type === 'fact' || n.type === 'percent' || n.type === 'degree' ? startsNumeric(n.arg) : false
+  /** Ends in a function written without brackets, as in "sin x"; whatever follows would look like part of its argument. */
+  const openEnded = (n: Node): boolean =>
+    n.type === 'call' ? !n.parens && !['sqrt', 'cbrt', 'abs', 'floor', 'ceil', 'conj'].includes(n.fn) : n.type === 'bin' ? (n.op === '*' || n.op === 'mod') && openEnded(n.r) : n.type === 'neg' || n.type === 'pos' ? openEnded(n.arg) : false
+  const startsScientific = (n: Node): boolean => (n.type === 'num' ? prec(n) < 5 : n.type === 'bin' && startsScientific(n.l))
+  const leading = (n: Node): string => (openEnded(n) || (n.type === 'bin' && n.op === 'mod') ? `\\left(${tx(n)}\\right)` : wrap(n, 2))
+  const isMinusOne = (n: Node): boolean => { const u = unparen(n); return u.type === 'neg' && u.arg.type === 'num' && u.arg.value === 1 }
 
   function tx(n: Node): string {
     switch (n.type) {
@@ -58,23 +66,24 @@ export function toLatex(root: Node, interactive = false): string {
       case 'neg': case 'pos': return `${tag('sign', n.opSpan, n.type === 'neg' ? '-' : '+')}${wrap(n.arg, 2)}`
       case 'fact': return `${wrap(n.arg, 5)}!`
       case 'percent': return `${wrap(n.arg, 5)}\\%`
-      case 'degree': return `${wrap(n.arg, 5)}^{\\circ}`
+      case 'degree': return `{${wrap(n.arg, 5)}}^{\\circ}`
       case 'bin': {
         const op = (s: string) => `\\mathbin{${tag('op', n.opSpan, s)}}`
         switch (n.op) {
           case '+': return `${tx(n.l)}${op('+')}${wrap(n.r, 1.5)}`
           case '-': return `${tx(n.l)}${op('-')}${wrap(n.r, 2)}`
-          case 'mod': return `${wrap(n.l, 2)}${op('\\bmod')}${wrap(n.r, 3)}`
+          case 'mod': return `${leading(n.l)}${op('\\bmod')}${wrap(n.r, 3)}`
           case '/': return `\\frac{${bare(n.l)}}{${bare(n.r)}}`
           case '*': {
-            const [l, r] = [wrap(n.l, 2), wrap(n.r, 2)]
+            const [l, r] = [leading(n.l), wrap(n.r, 2)]
             const silent = n.implicit || n.opSpan.end === 0
             if (silent && !startsNumeric(n.r)) return `${l}${r}`
             return `${l}${silent ? '\\cdot ' : op(startsNumeric(n.r) ? '\\times' : '\\cdot')}${r}`
           }
           case '^': {
             const e = bare(n.r)
-            if (n.l.type === 'call' && (TRIG.has(n.l.fn) || n.l.fn === 'ln' || n.l.fn === 'log') && !n.l.sub) return callTex(n.l, e)
+            // sin⁻¹ means arcsin, so 1/sin(x) keeps its exponent on the outside.
+            if (n.l.type === 'call' && !isMinusOne(n.r) && (TRIG.has(n.l.fn) || n.l.fn === 'ln' || n.l.fn === 'log') && !n.l.sub) return callTex(n.l, e)
             return `{${wrap(n.l, 5)}}^{${e}}`
           }
         }
@@ -109,8 +118,8 @@ export function toLatex(root: Node, interactive = false): string {
       case 'int': return `\\int_{${at(2)}}^{${at(3)}}${body()}\\,d${at(1)}`
       case 'lim': return `\\lim_{${at(1)}\\to ${at(2)}}${body()}`
       case 'deriv': return `\\left.\\frac{d}{d${at(1)}}\\left(${bare(a)}\\right)\\right|_{${at(1)}=${at(2)}}`
-      case 'transpose': return `${wrap(a, 5)}^{T}`
-      case 'inv': return `${wrap(a, 5)}^{-1}`
+      case 'transpose': return `{${wrap(a, 5)}}^{T}`
+      case 'inv': return `{${wrap(a, 5)}}^{-1}`
       case 'piecewise': {
         const rows: string[] = []
         for (let i = 0; i < args.length; i += 2) {
@@ -121,7 +130,8 @@ export function toLatex(root: Node, interactive = false): string {
     }
     const head = `${tag('fn', n.fnSpan, fnTex(fn))}${n.sub ? `_{${bare(n.sub)}}` : fn === 'log' && args[1] ? `_{${at(1)}}` : ''}${exponent ? `^{${exponent}}` : ''}`
     const inner = (fn === 'log' && args[1] ? [args[0]] : args).map(tx).join(',\\,')
-    return n.parens ? `${head}\\mathopen{}\\left(${inner}\\right)` : `${head}\\,${inner}`
+    // A bracketed 1.5 × 10³ at the front would look like the whole argument.
+    return n.parens || startsScientific(args[0]) ? `${head}\\mathopen{}\\left(${inner}\\right)` : `${head}\\,${inner}`
   }
 
   return tx(root)

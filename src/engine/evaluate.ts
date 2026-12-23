@@ -1,4 +1,4 @@
-import type { CallNode, Node, Span } from './ast'
+import { walk, type CallNode, type Node, type RelOp, type Span } from './ast'
 import { compile, type Scope } from './compile'
 import { CalcError, type QuickFix } from './errors'
 import * as X from './exact'
@@ -32,12 +32,12 @@ export const emptyEnv = (over: Partial<Env> = {}): Env => ({ vars: {}, exact: {}
 const COMPLEX_FIX: QuickFix = { labelKey: 'complex', action: { type: 'complex' } }
 const toMath = (v: Value) => (isComplex(v) ? math.complex(v.re, v.im) : v)
 
-function fromMath(x: unknown): Value {
+/** `size` is how large the inputs were; anything far below it is rounding dust, so √(−1)² reads as −1. */
+function fromMath(x: unknown, size = 0): Value {
   if (typeof x === 'number') return x
   const c = x as Complex
-  // Drop imaginary dust so √(−1)² reads as −1.
-  const im = Math.abs(c.im) < 1e-14 * Math.max(1, Math.abs(c.re)) ? 0 : c.im
-  const re = Math.abs(c.re) < 1e-14 * Math.max(1, Math.abs(im)) ? 0 : c.re
+  const im = Math.abs(c.im) < 1e-14 * Math.max(size, Math.abs(c.re)) ? 0 : c.im
+  const re = Math.abs(c.re) < 1e-14 * Math.max(size, Math.abs(im)) ? 0 : c.re
   return im === 0 ? re : { re, im }
 }
 
@@ -45,7 +45,7 @@ export function undefinedVar(name: string, span: Span): CalcError {
   const fixes: QuickFix[] = [{ labelKey: 'define', params: { name }, action: { type: 'define', name } }]
   if (name === 'i') fixes.unshift(COMPLEX_FIX)
   if (/^[A-Za-z]{2,5}$/.test(name)) {
-    fixes.push({ labelKey: 'insertTimes', params: { left: name[0], right: name.slice(1) }, action: { type: 'replace', start: span.start, end: span.end, text: [...name].join('*') } })
+    fixes.push({ labelKey: 'insertTimes', params: { left: name[0], right: name.slice(1) }, action: { type: 'replace', start: span.start, end: span.end, text: `(${[...name].join('*')})` } })
   }
   return new CalcError('UNDEFINED_VAR', span, { name }, fixes)
 }
@@ -54,6 +54,60 @@ function scopeOf(env: Env): Scope {
   const s = Object.create(null) as Scope
   for (const [k, v] of Object.entries(env.vars)) if (typeof v === 'number') s[k] = v
   return s
+}
+
+/**
+ * Floating point leaves 0.1 + 0.2 − 0.3 a hair away from 0 and 0.29 · 100 a hair away from 29.
+ * Wherever a result lands that close to a whole number, exact arithmetic decides whether it is one,
+ * so that dividing by it, rounding it or taking its factorial gives the right answer.
+ */
+function settle(n: Node, y: number, size: number, env: Env): number {
+  if (!Number.isFinite(y)) return y
+  if (Number.isInteger(y) && size < 2 ** 53) return y
+  if (Math.abs(y - Math.round(y)) > 1e-9 * Math.max(1, size) && Math.abs(y) < 2 ** 53) return y
+  const x = evalExact(n, env)
+  const q = x && X.asFraction(x)
+  if (q) return q.valueOf()
+  return Math.abs(y) <= 4e-16 * size && Math.abs(y) < size ? 0 : y
+}
+
+/** Whether a relation holds; both sides are evaluated in full, so 1/0 = 1 is an error rather than "false". */
+function holds(op: RelOp, l: Node, r: Node, env: Env): boolean {
+  const [a, b] = [evaluate(l, env), evaluate(r, env)]
+  const tol = isNumeric(l) || isNumeric(r) ? 1e-9 : 1e-12
+  const near = (p: number, q: number) => p === q || Math.abs(p - q) <= tol * Math.max(Math.abs(p), Math.abs(q))
+  if (typeof a !== 'number' || typeof b !== 'number') {
+    if (op !== '=' && op !== '!=') {
+      const bad = typeof a !== 'number' ? l : r
+      throw new CalcError(isMatrix(a) || isMatrix(b) ? 'MATRIX_TYPE' : 'NOT_A_NUMBER', bad.span, { token: print(bad) })
+    }
+    let same: boolean
+    if (isMatrix(a) || isMatrix(b)) {
+      same = isMatrix(a) && isMatrix(b) && dims(a) === dims(b) && a.rows.every((row, i) => row.every((x, j) => near(x, b.rows[i][j])))
+    } else {
+      const [p, q] = [a, b].map((v) => (typeof v === 'number' ? { re: v, im: 0 } : v))
+      same = Math.hypot(p.re - q.re, p.im - q.im) <= tol * Math.max(Math.hypot(p.re, p.im), Math.hypot(q.re, q.im))
+    }
+    return same === (op === '=')
+  }
+  const [x, y] = [evalExact(l, env), evalExact(r, env)]
+  const exactly = x && y ? X.compare(x, y) : null
+  const c = exactly ?? (near(a, b) && !(x && y) ? 0 : Math.sign(a - b))
+  switch (op) {
+    case '=': return c === 0
+    case '!=': return c !== 0
+    case '<': return c < 0
+    case '>': return c > 0
+    case '<=': return c <= 0
+    case '>=': return c >= 0
+  }
+}
+const NUMERIC = ['sum', 'prod', 'int', 'deriv', 'lim']
+/** True when n contains numeric calculus, whose answers carry fewer reliable digits and cost far more. */
+function isNumeric(n: Node): boolean {
+  let hit = false
+  walk(n, (k) => { if (k.type === 'call' && NUMERIC.includes(k.fn)) hit = true })
+  return hit
 }
 
 /** Evaluates to a number, complex number or matrix; throws a CalcError that points at the culprit. */
@@ -90,7 +144,7 @@ export function evaluate(n: Node, env: Env): Value {
       return isMatrix(a) ? det(a, n.span) : isComplex(a) ? Math.hypot(a.re, a.im) : Math.abs(a)
     }
     case 'percent': return real(n.arg) / 100
-    case 'degree': return (real(n.arg) * N.toRad.DEG) / N.toRad[env.angle]
+    case 'degree': return env.angle === 'DEG' ? real(n.arg) : (real(n.arg) * N.toRad.DEG) / N.toRad[env.angle]
     case 'fact': {
       const a = real(n.arg)
       if (!Number.isInteger(a) || a < 0) throw new CalcError('FACTORIAL_DOMAIN', n.arg.span, { value: formatNumber(a, 6) })
@@ -100,7 +154,8 @@ export function evaluate(n: Node, env: Env): Value {
     case 'bin': return binary(n, env)
     case 'call': return callFn(n, env)
     case 'matrix': return { rows: n.rows.map((r) => r.map(real)) }
-    case 'rel': case 'chain': return compile(n, env.angle)(scopeOf(env))
+    case 'rel': return +holds(n.op, n.l, n.r, env)
+    case 'chain': return +n.parts.every((p) => ev(p) === 1)
     case 'tuple': case 'list': throw new CalcError('SYNTAX', n.span, { token: ',' })
   }
 }
@@ -110,31 +165,42 @@ function binary(n: Extract<Node, { type: 'bin' }>, env: Env): Value {
   const r = evaluate(n.r, env)
   if (isMatrix(l) || isMatrix(r)) return matrixOp(n, l, r)
 
-  if ((n.op === '+' || n.op === '-') && n.r.type === 'percent' && typeof l === 'number' && typeof r === 'number') {
-    return l * (n.op === '+' ? 1 + r : 1 - r)
+  if ((n.op === '+' || n.op === '-') && n.r.type === 'percent' && typeof r === 'number') {
+    const k = n.op === '+' ? 1 + r : 1 - r
+    return typeof l === 'number' ? settle(n, finite(l * k, l, k, n.span), Math.abs(l), env) : { re: l.re * k, im: l.im * k }
   }
   if (n.op === '/' && (r === 0 || (isComplex(r) && r.re === 0 && r.im === 0))) {
     throw new CalcError('DIV_ZERO', { start: n.opSpan.start, end: n.r.span.end || n.opSpan.end }, { den: print(n.r) })
   }
   if (isComplex(l) || isComplex(r)) {
     const [a, b] = [toMath(l), toMath(r)] as never as [Complex, Complex]
+    const size = Math.max(...[l, r].map((v) => (isComplex(v) ? Math.hypot(v.re, v.im) : Math.abs(v))))
+    const at = (v: Value): Value => {
+      const parts = isComplex(v) ? [v.re, v.im] : [v as number]
+      if (parts.some(Number.isNaN)) throw new CalcError(l === 0 && n.op === '^' ? 'POWER_UNDEFINED' : 'NOT_A_NUMBER', n.span, { token: print(n) })
+      if (!parts.every(Number.isFinite)) throw new CalcError('OVERFLOW', n.span)
+      return v
+    }
     switch (n.op) {
-      case '+': return fromMath(math.add(a as never, b as never))
-      case '-': return fromMath(math.subtract(a as never, b as never))
-      case '*': return fromMath(math.multiply(a as never, b as never))
-      case '/': return fromMath(math.divide(a as never, b as never))
-      case '^': return fromMath(intPow(l, r) ?? math.pow(a as never, b as never))
+      case '+': return at(fromMath(math.add(a as never, b as never), size))
+      case '-': return at(fromMath(math.subtract(a as never, b as never), size))
+      case '*': return at(fromMath(math.multiply(a as never, b as never)))
+      case '/': return at(fromMath(math.divide(a as never, b as never)))
+      case '^': return at(fromMath(intPow(l, r) ?? math.pow(a as never, b as never)))
       case 'mod': throw new CalcError('NOT_A_NUMBER', n.span, { token: print(n) })
     }
   }
+  const done = (y: number, size = Math.abs(y)) => settle(n, finite(y, l, r, n.span), size, env)
   switch (n.op) {
-    case '+': return finite(l + r, l, r, n.span)
-    case '-': return finite(l - r, l, r, n.span)
-    case '*': return finite(l * r, l, r, n.span)
-    case '/': return finite(l / r, l, r, n.span)
-    case 'mod':
+    case '+': return done(l + r, Math.max(Math.abs(l), Math.abs(r)))
+    case '-': return done(l - r, Math.max(Math.abs(l), Math.abs(r)))
+    case '*': return done(l * r)
+    case '/': return done(l / r)
+    case 'mod': {
       if (r === 0) throw new CalcError('DIV_ZERO', n.r.span, { den: print(n.r) })
-      return N.mod(l, r)
+      const x = evalExact(n, env)
+      return x ? X.toNumber(x) : finite(N.mod(l, r), l, r, n.span)
+    }
     case '^': {
       if (l === 0 && r === 0) throw new CalcError('POWER_UNDEFINED', n.span)
       if (l === 0 && r < 0) throw new CalcError('DIV_ZERO', n.span, { den: `${print(n.l)}^${formatNumber(-r)}` })
@@ -142,10 +208,11 @@ function binary(n: Extract<Node, { type: 'bin' }>, env: Env): Value {
       const odd = q !== null && q.d % 2n === 1n
       const y = N.powReal(l, r, odd)
       if (Number.isNaN(y)) {
+        if (!Number.isFinite(l) || !Number.isFinite(r)) throw new CalcError('NOT_A_NUMBER', n.span, { token: '∞' })
         if (env.complex) return fromMath(math.pow(math.complex(l, 0), r))
         throw new CalcError('NEG_ROOT', n.span, { value: formatNumber(l, 6) }, [COMPLEX_FIX])
       }
-      return finite(y, l, r, n.span)
+      return done(y)
     }
   }
 }
@@ -169,7 +236,10 @@ const dims = (m: Matrix) => `${m.rows.length}×${m.rows[0].length}`
 
 function det(m: Matrix, span: Span): number {
   if (m.rows.length !== m.rows[0].length) throw new CalcError('MATRIX_DIM', span, { detail: dims(m) })
-  return N.snap(math.det(m.rows), 1e-12)
+  // Hadamard's bound: how large the determinant could be with rows of this length.
+  const size = m.rows.reduce((s, r) => s * Math.hypot(...r), 1)
+  const d = math.det(m.rows)
+  return Math.abs(d) <= 1e-14 * size ? 0 : N.snap(d, Math.min(1e-12, 1e-12 * size))
 }
 
 function matrixOp(n: Extract<Node, { type: 'bin' }>, l: Value, r: Value): Matrix {
@@ -193,7 +263,7 @@ function matrixOp(n: Extract<Node, { type: 'bin' }>, l: Value, r: Value): Matrix
   }
   if (n.op === '^' && isMatrix(l) && typeof r === 'number' && Number.isInteger(r) && Math.abs(r) <= 50) {
     if (l.rows.length !== l.rows[0].length) throw bad(dims(l))
-    if (r < 0 && Math.abs(det(l, n.span)) < 1e-12) throw new CalcError('MATRIX_SINGULAR', n.l.span)
+    if (r < 0 && det(l, n.span) === 0) throw new CalcError('MATRIX_SINGULAR', n.l.span)
     const base = r < 0 ? (math.inv(l.rows) as number[][]) : l.rows
     let out = l.rows.map((_, i) => l.rows.map((__, j) => +(i === j)))
     for (let i = 0; i < Math.abs(r); i++) out = math.multiply(out, base) as number[][]
@@ -204,7 +274,7 @@ function matrixOp(n: Extract<Node, { type: 'bin' }>, l: Value, r: Value): Matrix
 
 function callFn(n: CallNode, env: Env): Value {
   const { fn, args } = n
-  if (['sum', 'prod', 'int', 'deriv', 'lim'].includes(fn)) return calculus(n, env)
+  if (NUMERIC.includes(fn)) return calculus(n, env)
 
   if (fn === 'piecewise') {
     for (let i = 0; i + 1 < args.length; i += 2) if (evaluate(args[i], env) === 1) return evaluate(args[i + 1], env)
@@ -221,8 +291,10 @@ function callFn(n: CallNode, env: Env): Value {
     if (fn === 'transpose') return { rows: a.rows[0].map((_, j) => a.rows.map((r) => r[j])) }
     const d = det(a, first)
     if (fn === 'det') return d
-    if (Math.abs(d) < 1e-12) throw new CalcError('MATRIX_SINGULAR', first)
-    return { rows: (math.inv(a.rows) as number[][]).map((r) => r.map((x) => N.snap(x, 1e-13))) }
+    if (d === 0) throw new CalcError('MATRIX_SINGULAR', first)
+    const inv = math.inv(a.rows) as number[][]
+    const dust = 1e-15 * Math.max(...inv.flat().map(Math.abs))
+    return { rows: inv.map((r) => r.map((x) => (Math.abs(x) <= dust ? 0 : Math.abs(x) < 0.01 ? x : N.snap(x, 1e-13)))) }
   }
   if (vals.some(isMatrix)) throw new CalcError('MATRIX_TYPE', n.span, { token: print(n) })
 
@@ -237,10 +309,14 @@ function callFn(n: CallNode, env: Env): Value {
 
   const x = a as number
   const out = realFn(n, vals as number[], env)
-  if (typeof out === 'number' && !Number.isFinite(out) && vals.every((v) => Number.isFinite(v as number))) throw new CalcError('OVERFLOW', n.span)
-  if (typeof out === 'number' && Number.isNaN(out)) throw new CalcError('NOT_A_NUMBER', n.span, { token: formatNumber(x, 6) })
-  return out
+  if (typeof out !== 'number') return out
+  if (Number.isNaN(out)) throw new CalcError('NOT_A_NUMBER', n.span, { token: formatNumber(x, 6) })
+  if (!Number.isFinite(out) && vals.every((v) => Number.isFinite(v as number))) throw new CalcError('OVERFLOW', n.span)
+  return settle(n, out, Math.abs(out), env)
 }
+
+/** Functions that jump at whole numbers, where the last binary digit decides the answer. */
+const DISCRETE = new Set(['floor', 'ceil', 'round', 'sign', 'mod', 'gcd', 'lcm'])
 
 function realFn(n: CallNode, v: number[], env: Env): Value {
   const { fn, args } = n
@@ -265,9 +341,11 @@ function realFn(n: CallNode, v: number[], env: Env): Value {
   if (INV_TRIG.has(fn)) {
     const y = N.trigNum(fn, a, env.angle)
     if (!Number.isNaN(y)) return y
-    const err = new CalcError('INV_TRIG_DOMAIN', span, { ...value, range: /sec|csc/.test(fn) ? '|x| ≥ 1' : '−1 ≤ x ≤ 1' }, [COMPLEX_FIX])
+    const err = new CalcError('INV_TRIG_DOMAIN', span, { ...value, range: /sec|csc/.test(fn) ? '|x| ≥ 1' : '−1 ≤ x ≤ 1' }, a === 0 ? [] : [COMPLEX_FIX])
     if (fn === 'arcsin') return viaComplex(() => angleOut(math.asin(z() as never)), err)
     if (fn === 'arccos') return viaComplex(() => angleOut(math.acos(z() as never)), err)
+    if (a !== 0 && fn === 'arcsec') return viaComplex(() => angleOut(math.acos(math.complex(1 / a, 0) as never)), err)
+    if (a !== 0 && fn === 'arccsc') return viaComplex(() => angleOut(math.asin(math.complex(1 / a, 0) as never)), err)
     throw err
   }
   switch (fn) {
@@ -293,9 +371,13 @@ function realFn(n: CallNode, v: number[], env: Env): Value {
       return fn === 'nCr' ? N.nCr(a, b) : N.nPr(a, b)
     case 'mod':
       if (b === 0) throw new CalcError('DIV_ZERO', args[1].span, { den: '0' })
-      return N.mod(a, b)
+      break
     case 'arcosh': if (a < 1) throw new CalcError('INV_TRIG_DOMAIN', span, { ...value, range: 'x ≥ 1' }); break
     case 'artanh': if (Math.abs(a) >= 1) throw new CalcError('INV_TRIG_DOMAIN', span, { ...value, range: '−1 < x < 1' }); break
+  }
+  if (DISCRETE.has(fn)) {
+    const x = evalExact(n, env)
+    if (x) return X.toNumber(x)
   }
   const names = args.map((_, i) => `_${i}`)
   const node: CallNode = { ...n, args: names.map((name) => ({ type: 'var', name, span })) }
@@ -313,7 +395,12 @@ function complexFn(n: CallNode, vals: Value[], env: Env): Value {
     case 'sqrt': return fromMath(math.sqrt(z))
     case 'exp': return fromMath(math.exp(z))
     case 'ln': return fromMath(math.log(z))
-    case 'log': return fromMath(math.divide(math.log(z) as never, Math.log(n.sub ? (evaluate(n.sub, env) as number) : 10) as never))
+    case 'log': {
+      const base = n.sub ? evaluate(n.sub, env) : (vals[1] ?? 10)
+      if (base === 0 || base === 1) throw new CalcError('LOG_BASE', (n.sub ?? n.args[1]).span, { value: String(base) })
+      if (vals[0] === 0) throw new CalcError('LOG_DOMAIN', n.args[0].span, { value: '0', fn: n.fn })
+      return fromMath(math.divide(math.log(z) as never, math.log(toMath(base) as never) as never))
+    }
     case 'sin': return fromMath(math.sin(turned()))
     case 'cos': return fromMath(math.cos(turned()))
     case 'tan': return fromMath(math.tan(turned()))
@@ -324,7 +411,11 @@ function complexFn(n: CallNode, vals: Value[], env: Env): Value {
     case 'cosh': return fromMath(math.cosh(z))
     case 'tanh': return fromMath(math.tanh(z))
     case 'root': if (typeof vals[1] === 'number' && vals[1] !== 0) return fromMath(math.pow(z, (1 / vals[1]) as never)); throw bad
-    case 'round': { const c = vals[0] as Complex; return fromMath({ re: Math.round(c.re), im: Math.round(c.im) }) }
+    case 'round': {
+      const [c, places] = [vals[0], vals[1] ?? 0]
+      if (!isComplex(c) || typeof places !== 'number') throw bad
+      return fromMath({ re: N.roundTo(c.re, places), im: N.roundTo(c.im, places) })
+    }
     default: throw bad
   }
 }
@@ -347,26 +438,33 @@ function calculus(n: CallNode, env: Env): number {
   }
   const scope = scopeOf(env)
   if (fn === 'deriv') {
-    const d = differentiate(args[0], bv.name, env.angle)
+    // The symbolic derivative may exist where the function itself does not, as for ln at −2.
+    const d = Number.isFinite(compile(args[0], env.angle)({ ...scope, [bv.name]: at[0] })) ? differentiate(args[0], bv.name, env.angle) : null
     if (d) {
       const y = compile(d, env.angle)({ ...scope, [bv.name]: at[0] })
-      if (Number.isFinite(y)) return y
+      if (Number.isFinite(y)) return settle(n, y, Math.abs(y), env)
     }
   }
   const y = compile(n, env.angle)(scope)
+  if (Number.isNaN(y) && (fn === 'sum' || fn === 'prod') && !isNumeric(args[0])) {
+    // Let the first term that fails explain itself.
+    const inner: Env = { ...env, vars: { ...env.vars }, exact: { ...env.exact } }
+    for (let i = at[0]; i <= Math.min(at[1], at[0] + 2000); i++) {
+      inner.vars[bv.name] = i
+      inner.exact[bv.name] = X.rational(i)
+      evaluate(args[0], inner)
+    }
+  }
   if (Number.isNaN(y)) throw new CalcError('NO_CONVERGE', n.span, { fn })
-  return N.snap(y, 1e-13)
+  if (!Number.isFinite(y) && fn !== 'lim') throw new CalcError(fn === 'int' ? 'NO_CONVERGE' : 'OVERFLOW', n.span, { fn })
+  return settle(n, y && N.snap(y, 1e-13 * Math.min(1, Math.abs(y))), Math.abs(y), env)
 }
 
 function findVar(n: Node, name: string, env: Env): never {
-  let span = n.span
-  const visit = (x: Node) => {
-    if (x.type === 'var' && x.name === name) span = x.span
-    for (const c of 'args' in x ? x.args : 'arg' in x ? [x.arg] : 'l' in x ? [x.l, x.r] : []) visit(c)
-  }
-  visit(n)
-  evaluate({ type: 'var', name, span }, env)
-  throw new CalcError('NOT_A_NUMBER', span, { token: name })
+  let span: Span | undefined
+  walk(n, (x) => { if (x.type === 'var' && x.name === name) span ??= x.span })
+  evaluate({ type: 'var', name, span: span ?? n.span }, env)
+  throw new CalcError('NOT_A_NUMBER', span ?? n.span, { token: name })
 }
 
 // ----------------------------------------------------------------- exact pass
@@ -411,7 +509,7 @@ export function evalExact(n: Node, env: Env): Exact | null {
         case '^': return X.pow(l, r)
         case 'mod': {
           const [p, q] = [X.asFraction(l), X.asFraction(r)]
-          return p && q && q.n ? X.fromFraction(p.sub(q.mul(p.div(q).floor()))) : null
+          return p && q && X.discrete('mod', [p, q])
         }
       }
       return null
@@ -421,6 +519,9 @@ export function evalExact(n: Node, env: Env): Exact | null {
   }
 }
 
+let exactDepth = 0
+let exactTerms = 0
+
 function exactCall(n: CallNode, env: Env): Exact | null {
   const { fn, args } = n
   if (fn === 'deriv' || fn === 'int') {
@@ -428,7 +529,7 @@ function exactCall(n: CallNode, env: Env): Exact | null {
     if (bv.type !== 'var') return null
     const at = args.slice(2).map((a) => evalExact(a, env))
     if (at.some((a) => !a)) return null
-    const f = fn === 'deriv' ? differentiate(args[0], bv.name, env.angle) : env.angle === 'RAD' || !/sin|cos/.test(print(args[0])) ? antiderivative(args[0], bv.name) : null
+    const f = fn === 'deriv' ? differentiate(args[0], bv.name, env.angle) : antiderivative(args[0], bv.name, env.angle)
     if (!f) return null
     const val = (p: Exact) => evalExact(f, { ...env, vars: { ...env.vars, [bv.name]: X.toNumber(p) }, exact: { ...env.exact, [bv.name]: p } })
     if (fn === 'deriv') return val(at[0]!)
@@ -440,10 +541,16 @@ function exactCall(n: CallNode, env: Env): Exact | null {
     const [lo, hi] = [evalExact(args[2], env), evalExact(args[3], env)].map((x) => x && X.asInteger(x))
     if (bv.type !== 'var' || lo === null || hi === null || hi - lo > 300) return null
     let acc: Exact | null = X.rational(fn === 'sum' ? 0 : 1)
-    for (let i = lo; i <= hi && acc; i++) {
-      const t = evalExact(args[0], { ...env, vars: { ...env.vars, [bv.name]: i }, exact: { ...env.exact, [bv.name]: X.rational(i) } })
-      acc = t && (fn === 'sum' ? X.add(acc, t) : X.mul(acc, t))
-    }
+    if (exactDepth === 0) exactTerms = 0
+    exactDepth++
+    try {
+      for (let i = lo; i <= hi && acc; i++) {
+        // Nested sums multiply; past this many terms the decimal answer has to do.
+        if (++exactTerms > 3000) { acc = null; break }
+        const t = evalExact(args[0], { ...env, vars: { ...env.vars, [bv.name]: i }, exact: { ...env.exact, [bv.name]: X.rational(i) } })
+        acc = t && (fn === 'sum' ? X.add(acc, t) : X.mul(acc, t))
+      }
+    } finally { exactDepth-- }
     return acc
   }
   if (fn === 'lim' || fn === 'piecewise') return null
@@ -467,7 +574,7 @@ function exactCall(n: CallNode, env: Env): Exact | null {
       const base = n.sub ? evalExact(n.sub, env) : (b ?? X.rational(10))
       const val = X.asFraction(a)
       const bf = base && X.asFraction(base)
-      if (!val || !bf || val.s <= 0n || bf.s <= 0n) return null
+      if (!val || !bf || val.s <= 0n || bf.s <= 0n || (bf.n === 1n && bf.d === 1n)) return null
       const guess = Math.log(val.valueOf()) / Math.log(bf.valueOf())
       for (const d of [1, 2, 3, 4, 6]) {
         const k = Math.round(guess * d)
@@ -480,10 +587,7 @@ function exactCall(n: CallNode, env: Env): Exact | null {
     }
     case 'floor': case 'ceil': case 'round': case 'sign': case 'nCr': case 'nPr': case 'gcd': case 'lcm': case 'min': case 'max': case 'mod': {
       const fr = (xs as Exact[]).map(X.asFraction)
-      if (fr.some((f) => !f) || args.length > 9) return null
-      if (fn === 'min' || fn === 'max') return X.fromFraction(fr.reduce((p, q) => (p!.compare(q!) * (fn === 'min' ? 1 : -1) <= 0 ? p : q))!)
-      const y = compile(n, env.angle)(scopeOf(env))
-      return Number.isSafeInteger(y) ? X.rational(y) : null
+      return fr.every((f) => f !== null) ? X.discrete(fn, fr) : null
     }
     case 'mean': {
       let s: Exact | null = X.ZERO
