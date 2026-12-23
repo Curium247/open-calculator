@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
+import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { answer, Outcome } from '@/components/scientific/Outcome'
+import { evaluateLine } from '@/engine/calc'
+import { emptyEnv } from '@/engine/evaluate'
+import type { AngleMode } from '@/engine/exact'
+import { en } from '@/i18n/en'
+import { he } from '@/i18n/he'
+import { exportHistory } from '@/lib/exportHistory'
 import { openSharedGraph } from '@/lib/actions'
 import { useCalc } from '@/store/calculator'
 import { useGraph } from '@/store/graph'
@@ -66,5 +74,40 @@ describe('the angle unit a preset or a link switches', () => {
     open.preset(); await Promise.resolve()
     graph().add('y = 2'); useSettings.getState().set({ angle: 'DEG' })
     graph().undo(); expect(angle()).toBe('DEG')
+  })
+})
+
+const format = { digits: 10, exact: true, polar: false, angle: 'RAD' as const }
+const line = (src: string, angle: AngleMode = 'RAD') => evaluateLine(src, emptyEnv({ angle }))
+
+describe('interval answers as plain text', () => {
+  it.each([
+    ['|sin(x)|=sin(x)', /^0 ≤ x ≤ π .*\(0 ≤ x ≤ 2π\)$/], ['|x|=x', 'x ≥ 0'], ['x^2<4', '-2 < x < 2'], ['x^2>4', 'x < -2 or x > 2'], ['|θ|=θ', 'θ ≥ 0'],
+    ['2x^2<1', '-√2/2 < x < √2/2'], ['x^2<x+1', '(1-√5)/2 < x < (1+√5)/2'], ['x^2<1E-20', '-1E-10 < x < 1E-10'], ['x^2>=0', 'x ∈ ℝ'], ['x^2<-1', '∅'],
+    ['abs(cos(x))=cos(x)', '0 ≤ x ≤ π/2 or 3π/2 ≤ x ≤ 2π (0 ≤ x ≤ 2π)'], ['x_1^2<4', '-2 < x_1 < 2'],
+  ])('%s', (src, want) => {
+    const plain = answer(line(src), format, en)!.plain
+    if (typeof want === 'string') expect(plain).toBe(want); else expect(plain).toMatch(want)
+    expect(answer(line(src), format, he)!.plain).toBe(plain.replaceAll(' or ', ' או '))
+    expect(plain).not.toMatch(/[\\{}]|quad|left|right/)
+  })
+  it('reaches the exported history', () => {
+    const csv = exportHistory('csv', [{ entry: { id: 'a', src: '|x|=x', at: 0, pinned: false, ansRef: null }, line: line('|x|=x') }], format, en)
+    expect(csv).toContain('"|x|=x","x ≥ 0"')
+  })
+})
+
+describe('no solution after a search', () => {
+  it.each([
+    ['e^x=-1', 'DEG', 'en', 'No solution', 'Searched between -100 and 100'], ['sin(x)=2', 'RAD', 'en', 'No solution', 'Searched between 0 and 6.283185307'],
+    ['e^x=-1', 'DEG', 'he', 'אין פתרון', 'החיפוש נערך בין -100 ל־100'],
+  ] as const)('says where: %s, %s, %s', (src, angle, lang, none, where) => {
+    useSettings.getState().set({ lang })
+    render(<Outcome line={line(src, angle)} />)
+    expect(screen.getByText(none).parentElement!.textContent!.replace(/[\u2066\u2069]/g, '')).toBe(none + where)
+  })
+  it.each(['x=x+1', 'x^2=-1'])('says nothing of the kind when it is certain: %s', (src) => {
+    render(<Outcome line={line(src)} />)
+    expect(screen.queryByText(/Searched/)).toBeNull()
   })
 })

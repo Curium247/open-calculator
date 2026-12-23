@@ -19,6 +19,19 @@ export function useFormat(): Format {
 export const present = (v: Value, e: Exact | null, f: Format): Shown =>
   show(v, e, { digits: f.digits, exact: f.exact, polar: f.polar ? { angle: f.angle } : undefined })
 
+/** An interval answer as it would be typed: every command the solver writes has a sign of its own here. */
+function plainRegion(latex: string, unknown: string, t: Dict): string {
+  const name = nameLatex(unknown).trim()
+  return (/[\\{]/.test(name) ? latex.replaceAll(name, unknown) : latex)
+    .replace(/\\times 10\^\{(-?\d+)\}/g, 'E$1')
+    .replace(/\\pi\b\s*/g, 'π').replace(/\^\{(\d+)\}/g, '^$1').replace(/\\sqrt\{(\d+)\}/g, '√$1')
+    .replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, (_, n: string, d: string) => `${/.[+-]/.test(n) ? `(${n})` : n}/${/^[\dπe]+$/.test(d) ? d : `(${d})`}`)
+    .replace(/\\varnothing/g, '∅').replace(/\\mathbb\{R\}/g, 'ℝ').replace(/\\infty/g, '∞')
+    .replace(/\\(?:left|right)/g, '').replace(/\\quad|\\;/g, ' ')
+    .replace(/\\lor/g, ` ${t.calc.or} `).replace(/\\in\b/g, ' ∈ ').replace(/\\le\b/g, ' ≤ ').replace(/\\ge\b/g, ' ≥ ').replace(/[<>=]/g, ' $& ')
+    .replace(/\s+/g, ' ').trim()
+}
+
 /** The answer as LaTeX and plain text; also what copy and export use. */
 export function answer(line: LineResult, f: Format, t: Dict): Shown | null {
   const o = line.outcome
@@ -40,7 +53,7 @@ export function answer(line: LineResult, f: Format, t: Dict): Shown | null {
         plain: parts.map((p, i) => `${name(i).replace(/[_{}]/g, '')} = ${p.plain}`).join(', '),
       }
     }
-    case 'inequality': return { latex: o.latex, plain: o.latex.replace(/\\le\b/g, '≤').replace(/\\ge\b/g, '≥').replace(/\\lor/g, 'or').replace(/\\infty/g, '∞').replace(/\\;/g, ' ').replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2').replace(/\\sqrt\{([^{}]*)\}/g, '√$1').replace(/\\[a-z]+/g, '').replace(/\s+/g, ' ').trim() }
+    case 'inequality': return { latex: o.latex, plain: plainRegion(o.latex, o.unknown, t) }
     case 'truth': return words(o.holds ? 'yes' : 'no')
     default: return null
   }
@@ -65,15 +78,21 @@ export function Outcome({ line, className = '' }: { line: LineResult; className?
   if (o.kind === 'curve') return <p className="text-sm text-ink-2">{t.calc.curve}</p>
   const a = answer(line, f, t)
   if (!a) return null
-  if (isWords(line)) return <p className="text-lg font-medium">{a.plain}</p>
+  const searched = o.kind === 'equation' && o.result.scope === 'interval' ? o.result.window : undefined
+  // Kept apart from Hebrew around it, where a minus sign would move to the other side of its number.
+  const range = searched && Object.fromEntries(['a', 'b'].map((k, i) => [k, `\u2066${present(searched[i], null, f).plain}\u2069`]))
+  if (isWords(line)) return (
+    <span className="inline-flex max-w-full flex-wrap items-baseline gap-x-2" dir="auto">
+      <p className="text-lg font-medium">{a.plain}</p>
+      {range && <span className="text-xs text-ink-2">{fmt(t.calc.searched, range)}</span>}
+    </span>
+  )
   const eq = o.kind === 'value' || o.kind === 'assign'
   const approx = eq && typeof o.value === 'number' && (!f.exact || !o.exact) && !Number.isInteger(o.value) && !(o.exact && Number(a.plain) === o.value)
   return (
     <span className={`inline-flex max-w-full flex-col items-start ${className}`} dir="ltr">
       <Tex label={a.plain}>{`${eq ? (approx ? '\\approx ' : '= ') : ''}${a.latex}`}</Tex>
-      {o.kind === 'equation' && o.result.scope === 'interval' && o.result.window && (
-        <span className="text-xs text-ink-2" dir="auto">{fmt(t.calc.window, { a: o.result.window[0], b: o.result.window[1] })}</span>
-      )}
+      {range && <span className="text-xs text-ink-2" dir="auto">{fmt(t.calc.window, range)}</span>}
     </span>
   )
 }
