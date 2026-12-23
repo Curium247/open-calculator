@@ -1,0 +1,247 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { bidi } from '@/components/formulas/bidi'
+import { solveFor, type Answer } from '@/components/formulas/solve'
+import { FORMULAS, formulaLatex, formulaTemplate, searchFormulas } from '@/data/bagrutFormulas'
+import { convert, UNITS, type UnitKind } from '@/data/units'
+import { evaluateLine } from '@/engine/calc'
+import { CalcError } from '@/engine/errors'
+import { emptyEnv, isComplex } from '@/engine/evaluate'
+import type { AngleMode } from '@/engine/exact'
+import { formatNumber } from '@/engine/format'
+import { parse } from '@/engine/parser'
+import { asFormula, useFormulas } from '@/store/formulas'
+
+const byId = (id: string) => FORMULAS.find((f) => f.id === id)!
+const ask = (id: string, unknown: string, given: Record<string, string>, angle: AngleMode = 'DEG'): Answer => solveFor(byId(id), unknown, given, emptyEnv({ angle }))
+/** The solutions, or the reason there are none. */
+const solve = (id: string, unknown: string, given: Record<string, string>, angle: AngleMode = 'DEG'): number[] | string => {
+  try {
+    const a = ask(id, unknown, given, angle)
+    return a.kind === 'solved' ? a.result.solutions.map((s) => Number(s.value.toPrecision(9))) : a.kind === 'bad' ? `${a.name}:${a.need}` : 'any'
+  } catch (e) {
+    if (e instanceof CalcError) return e.code
+    throw e
+  }
+}
+
+describe('triangles', () => {
+  it('law of sines drops the second angle when the triangle has no room for it', () => {
+    expect(solve('law-of-sines', 'β', { a: '10', α: '60', b: '5' })).toEqual([25.6589063])
+    const a = ask('law-of-sines', 'β', { a: '10', α: '60', b: '5' })
+    const steps = a.kind === 'solved' ? a.result.steps : []
+    expect(steps.at(-1)!.latex).not.toContain('154')
+    expect(steps.map((s) => s.key)).not.toContain('supplement')
+    expect(steps.map((s) => s.key)).toContain('rejected')
+  })
+  it('law of sines keeps both angles when both triangles exist', () => {
+    expect(solve('law-of-sines', 'β', { a: '5', α: '30', b: '7' })).toEqual([44.427004, 135.572996])
+    expect((solve('law-of-sines', 'β', { a: '50', α: '30', b: '70' }, 'GRAD') as number[]).length).toBe(2)
+  })
+  it('equal sides give one angle, not a flat triangle', () => {
+    for (const [angle, α] of [['DEG', '30'], ['RAD', 'π/6'], ['GRAD', '40']] as const) expect(solve('law-of-sines', 'β', { a: '5', α, b: '5' }, angle)).toHaveLength(1)
+  })
+  it('refuses two angles that already fill the triangle', () => expect(solve('law-of-sines', 'a', { b: '10', β: '100', α: '100' })).toBe('NO_SOLUTION'))
+  it('never offers a side of length 0', () => {
+    expect(solve('law-of-cosines', 'a', { c: '5', b: '5', γ: '60' })).toEqual([5])
+    expect(solve('pythagoras', 'a', { b: '5', c: '5' })).toBe('NO_SOLUTION')
+  })
+  it('refuses sides and angles no triangle has', () => {
+    expect(solve('pythagoras', 'c', { a: '-3', b: '4' })).toBe('a:above')
+    expect(solve('law-of-cosines', 'c', { a: '3', b: '4', γ: '270' })).toBe('γ:inside')
+    expect(solve('sin-ratio', 'a', { α: '150', c: '10' })).toBe('α:inside')
+    expect(solve('law-of-cosines', 'c', { a: '3', b: '4', γ: '2' }, 'RAD')).toHaveLength(1)
+  })
+  it('Heron takes the three sides, so the half perimeter cannot contradict them', () => {
+    expect(solve('heron', 'S', { a: '5', b: '6', c: '7' })).toEqual([Number((6 * Math.sqrt(6)).toPrecision(9))])
+    expect(solve('heron', 'S', { a: '1', b: '2', c: '10' })).toMatch(/NEG_ROOT|NO_SOLUTION/)
+    // Area 6 with sides 3 and 4: right-angled only.
+    expect(solve('heron', 'c', { S: '6', a: '3', b: '4' })).toEqual([5])
+    const two = solve('heron', 'c', { S: '5', a: '3', b: '4' }) as number[]
+    expect(two).toHaveLength(2)
+    expect(formulaLatex(byId('heron'))).toContain('p(p-a)(p-b)(p-c)')
+    expect(byId('heron').vars.map((v) => v.name)).not.toContain('p')
+  })
+})
+
+describe('angles that may lie on the end of the range', () => {
+  it('a horizontal line has inclination 0', () => {
+    for (const a of ['DEG', 'RAD', 'GRAD'] as const) expect(solve('slope-angle', 'α', { m: '0' }, a)).toEqual([0])
+    expect(solve('slope-angle', 'm', { α: '0' })).toEqual([0])
+    expect(solve('slope-angle', 'α', { m: '-1' })).toEqual([135])
+  })
+  it('parallel vectors make 0° or 180°', () => {
+    expect(solve('vector-angle', 'θ', { D: '12', U: '3', V: '4' })).toEqual([0])
+    expect(solve('vector-angle', 'θ', { D: '-12', U: '3', V: '4' })).toEqual([180])
+    expect(solve('vector-angle', 'θ', { D: '-12', U: '3', V: '4' }, 'RAD')).toEqual([3.14159265])
+    expect(solve('vector-angle', 'D', { θ: '180', U: '3', V: '4' })).toEqual([-12])
+  })
+})
+
+describe('values a quantity cannot have', () => {
+  it.each([
+    ['geometric-infinite', 'S', { a_1: '8', q: '2' }, 'q:inside'], ['geometric-infinite', 'q', { S: '1', a_1: '2' }, 'NO_SOLUTION'],
+    ['arithmetic-term', 'a_n', { a_1: '3', n: '2.5', d: '4' }, 'n:whole'], ['arithmetic-term', 'a_n', { a_1: '3', n: '0', d: '4' }, 'n:whole'],
+    ['union', 'U', { A: '1.4', B: '0.4', I: '0.2' }, 'A:between'], ['union', 'U', { A: '0.5', B: '0.4', I: '0.45' }, 'NO_SOLUTION'], ['union', 'I', { A: '0.5', B: '0.4', U: '0.4' }, 'NO_SOLUTION'],
+    ['bayes', 'P', { L: '0.1', A: '0.9', B: '0.9' }, 'NO_SOLUTION'], ['conditional', 'P', { I: '0.5', B: '0.4' }, 'NO_SOLUTION'],
+    ['tangent-secant', 'm', { t: '6', s: '5' }, 'NO_SOLUTION'], ['inscribed-angle', 'β', { α: '200' }, 'α:inside'],
+    ['change-of-base', 'b', { x: '1', y: '5' }, 'NO_SOLUTION'], ['change-of-base', 'b', { x: '0', y: '5' }, 'NO_SOLUTION'], ['change-of-base', 'x', { b: '-2', y: '3' }, 'b:above'],
+    ['growth-decay', 'M_t', { M_0: '500', q: '-2', t: '3' }, 'q:above'], ['z-score', 'z', { x: '3', μ: '3', σ: '0' }, 'σ:above'],
+  ] as const)('%s for %s from %o gives %s', (id, u, given, want) => expect(solve(id, u, given)).toBe(want))
+  it('still accepts values on a boundary that is allowed', () => {
+    expect(solve('union', 'U', { A: '0.5', B: '0.4', I: '0.4' })).toEqual([0.5])
+    expect(solve('conditional', 'P', { I: '0', B: '0.4' })).toEqual([0])
+    expect(solve('arc-length', 'l', { r: '1', α: '360' })).toEqual([6.28318531])
+  })
+})
+
+describe('the solver form', () => {
+  it('says when every value fits instead of blaming a division by zero or listing a few', () => {
+    expect(solve('linear-equation', 'x', { a: '0', b: '3', c: '3' })).toBe('any')
+    expect(solve('arithmetic-term', 'd', { a_n: '5', a_1: '5', n: '1' })).toBe('any')
+    expect(solve('geometric-sum', 'q', { S_n: '5.3', a_1: '5.3', n: '1' })).toBe('any')
+    expect(solve('arithmetic-sum', 'n', { S_n: '0', a_1: '0', d: '0' })).toBe('any')
+    expect(solve('linear-equation', 'x', { a: '0', b: '3', c: '4' })).toBe('DIV_ZERO')
+    expect(solve('linear-equation', 'x', { a: '2', b: '3', c: '3' })).toEqual([0])
+  })
+  it('reads pasted typography and names the real problem in a half-typed value', () => {
+    expect(solve('pythagoras', 'c', { a: '3²', b: '12' })).toEqual([15])
+    expect(solve('linear-equation', 'x', { a: '2', b: '–3', c: '13' })).toEqual([8])
+    expect(solve('pythagoras', 'c', { a: '3+', b: '4' })).toBe('TRAILING_OPERATOR')
+    expect(solve('pythagoras', 'c', { a: '5=5', b: '4' })).toBe('SYNTAX')
+  })
+  it('counts large selections without a factorial overflow', () => {
+    expect(solve('combinations', 'C', { n: '200', k: '3' })).toEqual([1313400])
+    expect(solve('combinations', 'k', { C: '35', n: '7' })).toEqual([3, 4])
+    expect(solve('combinations', 'n', { C: '35', k: '3' })).toEqual([7])
+    expect(solve('combinations', 'C', { n: '3', k: '5' })).toBe('COMB_DOMAIN')
+  })
+})
+
+describe('displayed identities hold for random numbers', () => {
+  const { sin, cos, tan, sqrt, log, abs, atan2, hypot, PI } = Math
+  let seed = 11
+  const r = (lo = 0.2, hi = 1.4) => { seed = (seed * 16807) % 2147483647; return lo + ((hi - lo) * seed) / 2147483647 }
+  const close = (x: number, y: number) => expect(abs(x - y)).toBeLessThan(1e-9 * Math.max(1, abs(x)))
+  const d = (f: (x: number) => number, x: number, h = 1e-3) => (8 * (f(x + h) - f(x - h)) - (f(x + 2 * h) - f(x - 2 * h))) / (12 * h)
+  const area = (f: (x: number) => number, a: number, b: number) => { let s = f(a) + f(b); for (let i = 1; i < 400; i++) s += (i % 2 ? 4 : 2) * f(a + ((b - a) * i) / 400); return (s * (b - a)) / 1200 }
+  /** Checks the LaTeX, so that an edit to the shown formula has to come back here. */
+  const shown = (id: string, ...parts: string[]) => { const l = formulaLatex(byId(id)); for (const p of parts) expect(l, id).toContain(p) }
+  it('algebra and trigonometry', () => {
+    shown('cubes', 'a^{3}\\pm b^{3}=(a\\pm b)(a^{2}\\mp ab+b^{2})'); shown('cos-sum', '\\cos\\alpha\\cos\\beta\\mp\\sin\\alpha\\sin\\beta')
+    for (let i = 0; i < 50; i++) {
+      const [a, b, c] = [r(), r(), r(2, 5)]
+      close((a + b) ** 2, a * a + 2 * a * b + b * b); close((a - b) ** 2, a * a - 2 * a * b + b * b); close(a * a - b * b, (a - b) * (a + b))
+      close(a ** 3 + b ** 3, (a + b) * (a * a - a * b + b * b)); close(a ** 3 - b ** 3, (a - b) * (a * a + a * b + b * b)); close(log(a * b) / log(c), log(a) / log(c) + log(b) / log(c))
+      close(sin(a) ** 2 + cos(a) ** 2, 1); close(1 + tan(a) ** 2, 1 / cos(a) ** 2)
+      for (const s of [1, -1]) { close(sin(a + s * b), sin(a) * cos(b) + s * cos(a) * sin(b)); close(cos(a + s * b), cos(a) * cos(b) - s * sin(a) * sin(b)) }
+      close(sin(2 * a), 2 * sin(a) * cos(a)); for (const v of [cos(a) ** 2 - sin(a) ** 2, 2 * cos(a) ** 2 - 1, 1 - 2 * sin(a) ** 2]) close(cos(2 * a), v)
+    }
+  })
+  it('derivatives, integrals and complex numbers', () => {
+    const near = (x: number, y: number) => expect(abs(x - y)).toBeLessThan(1e-7 * Math.max(1, abs(x)))
+    for (let i = 0; i < 20; i++) {
+      const [x, n, a, k] = [r(), r(-2, 3), r(1.5, 4), Math.floor(r(2, 6))]
+      near(d((t) => t ** n, x, 1e-3), n * x ** (n - 1)); near(d((t) => a ** t, x), a ** x * log(a)); near(d((t) => log(t) / log(a), x, 1e-4), 1 / (x * log(a)))
+      near(d(tan, x, 1e-4), 1 / cos(x) ** 2); near(d(cos, x), -sin(x)); near(d((t) => sin(t) / t, x), (cos(x) * x - sin(x)) / x ** 2)
+      near(area((t) => t ** 2.5, x, x + 1), ((x + 1) ** 3.5 - x ** 3.5) / 3.5); near(area((t) => 1 / t, x, x + 1), log((x + 1) / x))
+      // De Moivre and the n-th roots, by repeated multiplication.
+      const [m, th] = [r(), r(-3, 3)]
+      const times = (p: [number, number], q: [number, number]): [number, number] => [p[0] * q[0] - p[1] * q[1], p[0] * q[1] + p[1] * q[0]]
+      const power = (p: [number, number], e: number) => Array.from({ length: e }).reduce<[number, number]>((s) => times(s, p), [1, 0])
+      const z = power([m * cos(th), m * sin(th)], k); close(z[0], m ** k * cos(k * th)); close(z[1], m ** k * sin(k * th))
+      const root = power([m ** (1 / k) * cos((th + 2 * PI) / k), m ** (1 / k) * sin((th + 2 * PI) / k)], k); close(root[0], m * cos(th)); close(root[1], m * sin(th))
+      close(atan2(sin(th), cos(th)), th); close(hypot(3 * m, 4 * m), 5 * m); close(sqrt(m) ** 2, m)
+    }
+  })
+  it('Heron and the law of cosines describe the same triangle', () => {
+    for (let i = 0; i < 20; i++) {
+      const [a, b, g] = [r(1, 9), r(1, 9), r(10, 170)].map((v) => Number(v.toFixed(2)))
+      const c = (solve('law-of-cosines', 'c', { a: String(a), b: String(b), γ: String(g) }) as number[])[0]
+      const S = (solve('triangle-area-sine', 'S', { a: String(a), b: String(b), γ: String(g) }) as number[])[0]
+      close(Number(((solve('heron', 'S', { a: String(a), b: String(b), c: String(c) }) as number[])[0] / S).toFixed(5)), 1)
+    }
+  })
+})
+
+describe('library text', () => {
+  it('inserts the n-th root formula so that it works in every angle unit', () => {
+    const src = formulaTemplate(byId('roots-of-unity')).replaceAll('{r}', '8').replaceAll('{n}', '3').replaceAll('{θ}', '60').replaceAll('{k}', '1')
+    for (const angle of ['DEG', 'RAD', 'GRAD'] as const) {
+      const o = evaluateLine(src, emptyEnv({ angle, complex: true })).outcome
+      const v = o.kind === 'value' ? o.value : 0
+      expect(isComplex(v) && [v.re, v.im].map((x) => x.toFixed(6))).toEqual([(2 * Math.cos((140 * Math.PI) / 180)).toFixed(6), (2 * Math.sin((140 * Math.PI) / 180)).toFixed(6)])
+    }
+  })
+  it('names the slider that really moves the point on the unit circle', () => {
+    const f = byId('unit-circle')
+    for (const s of Object.keys(f.graph!.sliders!)) { expect(f.desc.en).toContain(`press play on ${s} `); expect(f.desc.he).toContain(`הפעילו את ${s} `) }
+  })
+  it('shows no English words inside formulas, which both languages share', () => {
+    for (const f of FORMULAS) for (const [, word] of formulaLatex(f).matchAll(/\\text\{([^}]*)\}/g)) expect(['Me'], f.id).toContain(word)
+  })
+  it('never mixes Hebrew letters into the brackets of a probability', () => {
+    for (const f of FORMULAS) for (const v of f.vars) if (v.he.startsWith('P(')) expect(v.he, f.id).not.toMatch(/[א-ת]/)
+  })
+  it('keeps formulas in Hebrew sentences in one left-to-right piece', () => {
+    const plain = (s: string) => bidi(s).replace(/\u2066/g, '<').replace(/\u2069/g, '>').replace(/\u00a0/g, ' ')
+    expect(plain('מתכנסת רק כאשר |q| < 1.')).toBe('מתכנסת רק כאשר <|q| < 1>.')
+    expect(plain('משרעת |a|, מחזור 2π/|b|, הזזה')).toBe('משרעת <|a|>, מחזור <2π/|b|>, הזזה')
+    expect(plain('מוקדים (±c, 0) כאשר c² = a² − b² ו־a > b.')).toBe('מוקדים <(±c, 0)> כאשר <c² = a² − b²> ו־<a > b>.')
+    expect(plain('(ממוצע שני האמצעיים כאשר n זוגי). שכיח')).toBe('(ממוצע שני האמצעיים כאשר <n> זוגי). שכיח')
+    expect(plain('n (זוגי) או (n זוגי)')).toBe('<n> (זוגי) או (<n> זוגי)')
+    expect(plain('x – הנעלם')).toBe('<x> – הנעלם')
+    expect(bidi('Amplitude |a|, period 2π/|b|')).toBe('Amplitude |a|, period 2π/|b|')
+    for (const f of FORMULAS) expect(bidi(f.desc.he).replace(/[\u2066\u2069]/g, '').replace(/\u00a0/g, ' '), f.id).toBe(f.desc.he)
+  })
+})
+
+describe('search', () => {
+  const ids = (q: string) => searchFormulas(FORMULAS, q, null, null).map((f) => f.id)
+  it('does not care which hyphen or quote was typed', () => {
+    expect(ids('ישר-זווית')).toEqual(ids('ישר זווית')); expect(ids('ישר-זווית')).toContain('pythagoras')
+    expect(ids('שווה-צלעות')).toEqual(['equilateral']); expect(ids('דה-מואבר')).toEqual(['de-moivre'])
+    expect(ids('slope-intercept')).toContain('slope-intercept'); expect(ids('bayes’')).toEqual(['bayes'])
+  })
+  it('finds every factoring identity by its Hebrew name', () => expect(ids('פירוק לגורמים')).toEqual(['square-sum', 'square-difference', 'difference-squares', 'cubes']))
+})
+
+describe('own formulas', () => {
+  const own = (equation: string) => asFormula({ id: 'my-1', title: 't', note: '', equation, levels: [], tags: [] })
+  beforeEach(() => useFormulas.setState({ custom: [] }))
+  it('leaves a blank for the base of a logarithm, and none for a running letter', () => {
+    expect(formulaTemplate(own('y = log_a(x)'))).toBe('log({x}, {a})')
+    expect(formulaTemplate(own('y = log_2(x)'))).toBe('log_2({x})')
+    expect(formulaTemplate(own('S = x + sum(x^2, x, 1, n)'))).toBe('{x}+sum(x^2, x, 1, {n})')
+  })
+  it('does not solve f(x) = … as f times x', () => {
+    const f = own('f(x) = x^2 + k')
+    expect(f.equation).toBeUndefined()
+    expect(f.vars.map((v) => v.name)).toEqual(['x', 'k'])
+    expect(Object.keys(f.graph!.sliders!)).toEqual(['k'])
+    expect(formulaTemplate(f)).toBe('x^2 + k')
+    expect(formulaLatex(f)).toMatch(/^f/)
+  })
+  it('keeps an edit made to a formula that was deleted meanwhile', () => {
+    const { save, remove } = useFormulas.getState()
+    save({ title: 'one', note: '', equation: 'E = m c', levels: [], tags: [] })
+    const { id } = useFormulas.getState().custom[0]
+    remove(id)
+    save({ id, title: 'two', note: '', equation: 'E = m c^2', levels: [], tags: [] })
+    expect(useFormulas.getState().custom.map((c) => c.title)).toEqual(['two'])
+    save({ id, title: 'three', note: '', equation: 'E = m c^2', levels: [], tags: [] })
+    expect(useFormulas.getState().custom.map((c) => c.title)).toEqual(['three'])
+  })
+  it('templates of ordinary formulas still parse', () => { for (const f of FORMULAS) expect(parse(formulaTemplate(f)).diagnostics.filter((x) => x.severity === 'error'), f.id).toEqual([]) })
+})
+
+describe('units', () => {
+  const to = (k: UnitKind, x: number, a: string, b: string) => formatNumber(convert(x, UNITS[k].find((u) => u.id === a)!, UNITS[k].find((u) => u.id === b)!), 10)
+  it('known values', () => {
+    expect([to('temperature', 32, 'f', 'c'), to('temperature', 212, 'f', 'c'), to('temperature', 0, 'c', 'f'), to('temperature', -40, 'c', 'f'), to('temperature', 0, 'k', 'c'), to('temperature', 32.18, 'f', 'c')]).toEqual(['0', '100', '32', '-40', '-273.15', '0.1'])
+    expect([to('angle', 180, 'deg', 'rad'), to('angle', 1, 'turn', 'grad'), to('angle', 1, 'deg', 'arcsec'), to('length', 1, 'mi', 'ft'), to('length', 1, 'yd', 'in'), to('area', 1, 'ha', 'dunam'), to('area', 1, 'acre', 'ft2')]).toEqual(['3.141592654', '400', '3600', '5280', '36', '10', '43560'])
+    expect([to('volume', 1, 'gal', 'in3'), to('volume', 1, 'l', 'cm3'), to('speed', 36, 'kmh', 'ms'), to('speed', 1, 'kn', 'kmh'), to('speed', 1, 'mph', 'kmh'), to('time', 1, 'wk', 'h'), to('mass', 1, 'lb', 'oz'), to('mass', 1, 't', 'kg')]).toEqual(['231', '1000', '10', '1.852', '1.609344', '168', '16', '1000'])
+  })
+  it('round trips', () => {
+    for (const list of Object.values(UNITS)) for (const a of list) for (const b of list) for (const x of [1, -7.25, 1234.5]) expect(convert(convert(x, a, b), b, a)).toBeCloseTo(x, 7)
+  })
+})

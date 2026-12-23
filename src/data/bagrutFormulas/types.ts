@@ -7,6 +7,10 @@ export interface Bi { en: string; he: string }
 
 export interface FormulaVar extends Domain {
   name: string
+  /** min and max themselves are not allowed: a side of 0 is no side. */
+  open?: boolean
+  /** An angle that may also be 0 or a straight angle, such as the one between parallel vectors. */
+  flat?: boolean
   en: string
   he: string
   /** Worked-example value; also what the test-suite solves against. */
@@ -38,6 +42,10 @@ export interface Formula {
   latex?: string
   /** Present when the formula can be solved for its variables. */
   equation?: string
+  /** The same relation written so that this unknown appears once, for exact working and no missed solutions. */
+  rearranged?: Record<string, string>
+  /** What the equation alone cannot say, e.g. that two angles of a triangle leave room for a third. `half` is a straight angle in the current unit. */
+  possible?: (v: Record<string, number>, half: number) => boolean
   vars: FormulaVar[]
   /** Click-to-edit template; {name} marks a blank. Derived from the equation when omitted. */
   insert?: string
@@ -46,4 +54,4 @@ export interface Formula {
 }
 
 export const b = (en: string, he: string): Bi => ({ en, he })
-export const fv = (name: string, en: string, he: string, sample?: string, domain: Domain = {}): FormulaVar => ({ name, en, he, sample, ...domain })
+export const fv = (name: string, en: string, he: string, sample?: string, domain: Omit<FormulaVar, 'name' | 'en' | 'he' | 'sample'> = {}): FormulaVar => ({ name, en, he, sample, ...domain })
