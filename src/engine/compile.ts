@@ -9,10 +9,10 @@ export type Compiled = (s: Scope) => number
 /**
  * Turns an AST into nested closures for plotting and numeric calculus.
  * Undefined points come back as NaN; explaining them is the evaluator's job.
- * `finest` is the precision asked of a single integral.
+ * `quick` is for searches, which need thousands of derivatives or integrals and check what they find later.
  */
-export function compile(n: Node, angle: AngleMode, finest = 1e-14): Compiled {
-  const c = (x: Node) => compile(x, angle, finest)
+export function compile(n: Node, angle: AngleMode, quick = false): Compiled {
+  const c = (x: Node) => compile(x, angle, quick)
   switch (n.type) {
     case 'num': { const k = n.value; return () => k }
     case 'var': {
@@ -57,7 +57,7 @@ export function compile(n: Node, angle: AngleMode, finest = 1e-14): Compiled {
       }
     }
     case 'chain': { const ps = n.parts.map(c); return (s) => +ps.every((p) => p(s) === 1) }
-    case 'call': return compileCall(n.fn, n, angle, c, finest)
+    case 'call': return compileCall(n.fn, n, angle, c, quick)
     default: return () => NaN
   }
 }
@@ -71,7 +71,7 @@ export let work = 0
 
 export const CALCULUS = new Set(['sum', 'prod', 'int', 'deriv', 'lim'])
 
-function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: AngleMode, c: (x: Node) => Compiled, finest: number): Compiled {
+function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: AngleMode, c: (x: Node) => Compiled, quick: boolean): Compiled {
   if (CALCULUS.has(fn)) {
     const bv = n.args[1]
     if (bv?.type !== 'var') return () => NaN
@@ -98,15 +98,20 @@ function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: Angl
       walk(n.args[0], (k) => { if (k.type === 'call' && CALCULUS.has(k.fn)) inner = true })
       // Full precision for a single integral. Nested ones multiply its cost, and the outer one
       // cannot settle more finely than the values it is given.
-      return (s) => withVar(s, (f) => N.integrate(f, a(s), b(s), inner ? 1e-9 : nesting > 1 ? 1e-11 : finest, inner || nesting > 1))
+      if (quick) return (s) => withVar(s, (f) => N.integrateQuick(f, a(s), b(s), inner ? 1e-9 : 1e-11))
+      return (s) => withVar(s, (f) => N.integrate(f, a(s), b(s), inner ? 1e-9 : nesting > 1 ? 1e-11 : 1e-14, inner || nesting > 1))
     }
-    if (fn === 'deriv') return (s) => withVar(s, (f) => N.derivativeAt(f, a(s)))
+    if (fn === 'deriv') {
+      // 1/x² falls and rises evenly around 0, but has no slope there.
+      const slope = quick ? (f: N.Fn1, x: number) => (Number.isFinite(f(x)) ? N.derivative(f, x) : NaN) : N.derivativeAt
+      return (s) => withVar(s, (f) => slope(f, a(s)))
+    }
     if (fn === 'lim') {
       // A step suited to radians is so short in degrees that rounding would swallow the answer.
       let turns = false
       walk(n.args[0], (k) => { if (k.type === 'call' && TRIG.has(k.fn)) turns = true })
       const unit = turns ? 1 / N.toRad[angle] : 1
-      return (s) => withVar(s, (f) => N.limit(f, a(s), unit))
+      return (s) => withVar(s, (f) => N.limit(f, a(s), unit, quick ? 12 : undefined))
     }
     return (s) => withVar(s, (f) => {
       const [lo, hi] = [a(s), b(s)]
