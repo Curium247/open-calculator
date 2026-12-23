@@ -212,6 +212,42 @@ describe('function editor', () => {
   })
 })
 
+describe('a row that scrolls', () => {
+  const row = () => document.querySelector<HTMLElement>('.screen-actions > .scroll-inner')!
+  it('has arrows that scroll it when pressed, and leaves them out for the keyboard and screen readers', () => {
+    render(<App />)
+    set('x^2/2-3x+1=0')
+    const by = vi.fn()
+    row().scrollBy = by
+    Object.defineProperty(row(), 'clientWidth', { value: 186 })
+    const arrow = (side: string) => row().parentElement!.querySelector<HTMLButtonElement>(`button[data-side="${side}"]`)!
+    fireEvent.click(arrow('r')); fireEvent.click(arrow('l'))
+    expect(by.mock.calls.map(([x]) => Math.sign(x))).toEqual([1, -1])
+    expect(Math.abs(by.mock.calls[0][0])).toBeLessThan(186 - 48)
+    expect([arrow('r').tabIndex, arrow('r').getAttribute('aria-hidden')]).toEqual([-1, 'true'])
+  })
+  it('brings a button reached by keyboard into view', () => {
+    render(<App />)
+    set('x^2/2-3x+1=0')
+    const seen: Element[] = []
+    const real = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function () { seen.push(this) }
+    const tex = within(row()).getByRole('button', { name: 'Copy as LaTeX' })
+    act(() => tex.focus())
+    Element.prototype.scrollIntoView = real
+    expect(seen).toEqual([tex])
+  })
+  it('shows icons with a name and a tooltip where the words do not fit', () => {
+    render(<App />)
+    set('x^2+x+1=0')
+    expect(row().hasAttribute('data-brief')).toBe(false)
+    Object.defineProperties(row(), { clientWidth: { value: 186, configurable: true }, scrollWidth: { get: () => (row().hasAttribute('data-brief') ? 180 : 435), configurable: true } })
+    set('x^2+x+2=0')
+    expect(row().hasAttribute('data-brief')).toBe(true)
+    for (const b of within(row()).getAllByRole('button')) expect([b.getAttribute('aria-label'), b.title].every(Boolean), b.textContent!).toBe(true)
+  })
+})
+
 describe('Hebrew', () => {
   it('marks maths inside sentences so that it is not shown backwards', () => {
     const texts: string[] = []

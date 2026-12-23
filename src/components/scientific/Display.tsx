@@ -92,13 +92,13 @@ export function Display() {
 
       {(shown || line.outcome.kind === 'curve') && (
         <Scroller frame="screen-actions" className="flex items-center gap-1.5 px-2 py-1.5">
-          {toggles(line) && <button type="button" className="btn btn-sm" aria-pressed={exact} title={t.calc.toggle} aria-label={t.calc.toggle} onClick={() => set({ exact: !exact })}><ArrowRightLeft size={14} aria-hidden /> <span dir="ltr">S⇔D</span></button>}
-          {hasComplex && <button type="button" className="btn btn-sm" aria-pressed={polar} title={t.calc.polar} aria-label={t.calc.polar} onClick={() => set({ polar: !polar })}><span dir="ltr" className="font-mono">r cis θ</span></button>}
-          {plottable(input) && <button type="button" className="btn btn-sm" onClick={() => plot(input)}><ChartSpline size={14} aria-hidden /> {t.calc.plot}</button>}
-          {steps.length > 0 && <button type="button" className="btn btn-sm" onClick={() => useUi.getState().openSteps('live')}><ListOrdered size={14} aria-hidden /> {t.calc.steps}</button>}
-          {noReal && <button type="button" className="btn btn-sm" onClick={() => set({ complex: true })}>{t.calc.tryComplex}</button>}
+          {toggles(line) && <button type="button" className="btn btn-sm" aria-pressed={exact} title={t.calc.toggle} aria-label={t.calc.toggle} onClick={() => set({ exact: !exact })}><ArrowRightLeft size={14} aria-hidden /> <span dir="ltr" className="words">S⇔D</span></button>}
+          {hasComplex && <button type="button" className="btn btn-sm" aria-pressed={polar} title={t.calc.polar} aria-label={t.calc.polar} onClick={() => set({ polar: !polar })}><span dir="ltr" className="words font-mono">r cis θ</span><span dir="ltr" className="brief font-mono" aria-hidden>r∠θ</span></button>}
+          {plottable(input) && <button type="button" className="btn btn-sm" title={t.calc.plot} aria-label={t.calc.plot} onClick={() => plot(input)}><ChartSpline size={14} aria-hidden /> <span className="words">{t.calc.plot}</span></button>}
+          {steps.length > 0 && <button type="button" className="btn btn-sm" title={t.calc.steps} aria-label={t.calc.steps} onClick={() => useUi.getState().openSteps('live')}><ListOrdered size={14} aria-hidden /> <span className="words">{t.calc.steps}</span></button>}
+          {noReal && <button type="button" className="btn btn-sm" title={t.calc.tryComplex} aria-label={t.calc.tryComplex} onClick={() => set({ complex: true })}><span className="words">{t.calc.tryComplex}</span><span dir="ltr" className="brief font-mono" aria-hidden>a+bi</span></button>}
           {shown && line.node && (
-            <span className="ms-auto flex">
+            <span className="copies ms-auto flex">
               <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label={t.history.text} title={t.history.text} onClick={() => copy(shown.plain)}><Copy size={15} /></button>
               <button type="button" className="btn btn-ghost btn-sm font-mono" aria-label={t.history.latex} title={t.history.latex} onClick={() => copy(toLatex(line.node!))}>TeX</button>
             </span>

@@ -12,6 +12,13 @@ const WAYS: Way[] = [stack, { ...stack, snug: true }, row, ...[0.9, 0.82, 0.75].
  * never changes with the maths: the keys below must stay under the finger. When nothing is enough, the maths scrolls.
  */
 export function fitMaths(card: HTMLElement): void {
+  // Where the buttons share a row with the angle switch and their words do not fit, their icons do.
+  const buttons = card.querySelector<HTMLElement>('.screen-actions > .scroll-inner')
+  if (buttons) {
+    buttons.removeAttribute('data-brief')
+    buttons.toggleAttribute('data-brief', cutX(buttons))
+    markEdges(buttons)
+  }
   const body = card.querySelector<HTMLElement>('.screen-body')
   if (!body) return
   const [eq, ans] = [...body.querySelectorAll<HTMLElement>('.scroll-inner')]
