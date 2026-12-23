@@ -4,10 +4,11 @@ import { evalExact, evaluate, type Env, type Value } from './evaluate'
 import * as X from './exact'
 import type { Exact } from './exact'
 import { nameLatex, toLatex } from './latex'
-import { findRoots, snap, toRad } from './numeric'
+import { snap, toRad } from './numeric'
 import { compile } from './compile'
 import { parse } from './parser'
 import { show } from './present'
+import { searchRoots } from './roots'
 import { solveEquation, polynomial, numericScope } from './solver'
 import type { Step } from './steps'
 import { simplify, substitute } from './symbolic'
@@ -28,11 +29,11 @@ interface Move { key: Step['key']; params?: Record<string, string>; next: Node; 
 const paren = (n: Node): Node => (n.type === 'bin' || n.type === 'neg' ? { type: 'paren', arg: n, closed: true, span: n.span } : n)
 
 /** Undoes the outermost operation around the unknown. */
-function invert(t: Node, o: Node, name: string, half: Node): Move | null {
+function invert(t: Node, o: Node, name: string, half: Node, valueOf: (n: Node) => number | null): Move | null {
   const has = (n: Node) => count(n, name) > 0
   const lx = (n: Node) => toLatex(n)
   switch (t.type) {
-    case 'paren': case 'pos': return invert(t.arg, o, name, half)
+    case 'paren': case 'pos': return invert(t.arg, o, name, half, valueOf)
     case 'neg': return { key: 'negateBoth', next: t.arg, sides: [neg(paren(o))] }
     case 'abs': return { key: 'takeRootPm', next: t.arg, sides: [o, neg(paren(o))] }
     case 'bin': {
@@ -50,9 +51,10 @@ function invert(t: Node, o: Node, name: string, half: Node): Move | null {
             const b = unparen(c)
             return { key: 'takeLog', next, sides: [b.type === 'var' && b.name === 'e' ? call('ln', o) : bin('/', call('ln', o), call('ln', c))] }
           }
-          const k = unparen(c)
-          if (k.type === 'num' && k.value === 2) return { key: 'takeRootPm', next, sides: [call('sqrt', o), neg(call('sqrt', o))] }
-          if (k.type === 'num' && k.value % 2 === 0) return { key: 'takeRootPm', next, sides: [call('root', o, c), neg(call('root', o, c))] }
+          // The exponent may be written with known letters, as n − 1 is in a₁qⁿ⁻¹.
+          const k = valueOf(c)
+          if (k === 2) return { key: 'takeRootPm', next, sides: [call('sqrt', o), neg(call('sqrt', o))] }
+          if (k !== null && k !== 0 && k % 2 === 0) return { key: 'takeRootPm', next, sides: [call('root', o, c), neg(call('root', o, c))] }
           return { key: 'takeRoot', next, sides: [call('root', o, c)] }
         }
         default: return null
@@ -113,26 +115,40 @@ export function solveFormula(equation: string, unknown: string, given: Record<st
     const full = top
     const lo = domain.min ?? (full !== null ? 0 : -Infinity)
     const hi = domain.max ?? (full !== null ? full : Infinity)
-    if (s.value < lo - 1e-12 || s.value > hi + 1e-12 || (full !== null && (s.value <= 1e-12 || s.value >= full - 1e-12))) return false
+    if (s.value < lo - 1e-12 * Math.abs(lo) || s.value > hi + 1e-12 * Math.abs(hi) || (full !== null && (s.value <= 1e-12 || s.value >= full - 1e-12))) return false
     if (domain.integer && Math.abs(s.value - Math.round(s.value)) > 1e-7) return false
     try {
-      const at: Env = { ...inner, vars: { ...inner.vars, [unknown]: s.value } }
-      const [l, r] = [evaluate(eq.l, at), evaluate(eq.r, at)] as number[]
-      return Math.abs(l - r) <= 1e-7 * Math.max(1, Math.abs(l), Math.abs(r))
+      const sides = (value: number): number[] => {
+        const at: Env = { ...inner, vars: { ...inner.vars, [unknown]: value } }
+        return [evaluate(eq.l, at), evaluate(eq.r, at)] as number[]
+      }
+      const [l, r] = sides(s.value)
+      const off = Math.abs(l - r)
+      if (off <= 1e-7 * Math.max(Math.abs(l), Math.abs(r))) return true
+      // One side may be 0. A true solution leaves far less than a nearby wrong value does; the size
+      // of the numbers says nothing about that, since 0.0000001 can be an answer too.
+      const step = Math.abs(s.value) * 0.01 || 0.01
+      const around = [s.value - step, s.value + step].map((value) => { try { const [a, b] = sides(value); return Math.abs(a - b) } catch { return NaN } })
+      return around.some((d) => off <= 1e-5 * d)
     } catch { return false }
   }
   const push = (s: FormulaSolution) => {
     if (domain.integer) s = { value: Math.round(s.value), exact: X.rational(Math.round(s.value)) }
-    if (!found.some((f) => Math.abs(f.value - s.value) < 1e-9 * Math.max(1, Math.abs(s.value)))) found.push(s)
+    if (!found.some((f) => Math.abs(f.value - s.value) <= 1e-9 * Math.abs(s.value))) found.push(s)
+  }
+
+  const valueOf = (n: Node): number | null => {
+    try { const y = evaluate(n, inner); return typeof y === 'number' ? y : null } catch (e) { if (e instanceof CalcError) return null; throw e }
   }
 
   let rejected = 0
+  let failed: CalcError | null = null
   if (occurs === 1) {
     let [t, sides] = count(eq.l, unknown) ? [unparen(eq.l), [eq.r]] : [unparen(eq.r), [eq.l]]
     const moves: Step[] = []
     let ok = true
     while (!(t.type === 'var' && t.name === unknown)) {
-      const outs = sides.map((o) => invert(t, o, unknown, half))
+      const outs = sides.map((o) => invert(t, o, unknown, half, valueOf))
       const first = outs[0]
       if (!first) { ok = false; break }
       const nextSides = outs.flatMap((m) => m!.sides.map(simplify))
@@ -157,12 +173,31 @@ export function solveFormula(equation: string, unknown: string, given: Record<st
           else rejected++
         } catch (e) {
           if (!(e instanceof CalcError)) throw e
-          if (sides.length === 1) throw new CalcError(e.code, { start: 0, end: 0 }, e.params)
+          // (−2)ⁿ = −32 has no logarithm, yet n = 5 solves it: let the scan below have its turn.
+          failed ??= new CalcError(e.code, { start: 0, end: 0 }, e.params)
         }
       }
     }
   }
 
+  const sides = [eq.l, eq.r].map((n) => compile(n, env.angle))
+  const scope = numericScope(inner)
+  const both = (t: number): number[] => { scope[unknown] = t; return sides.map((side) => side(scope)) }
+  const [low, high] = [top !== null ? 0 : (domain.min ?? (domain.integer ? 0 : -1000)), top ?? domain.max ?? 1000]
+
+  if (!found.length) {
+    if (failed) steps.length = 1
+    // When whatever is tried fits, listing a few values would suggest that the others do not.
+    // Far ones too: P(X = k) is 0 to the computer for many small k, but not for all.
+    const tries = domain.integer ? [0, 1, 2, 3, 4, 5, 6, 10, 30, 100, 200, 300, 500, 1000].map((i) => Math.ceil(low) + i) : Array.from({ length: 12 }, (_, i) => low + ((high - low) * (i + 0.37)) / 12)
+    // Beside sides of 5·10¹⁵ a few hundred is nothing: try numbers of that size as well.
+    if (!domain.integer && top === null) tries.push(...[0.37, 1.7, 3.1].map((k) => k * Math.max(...Object.values(inner.vars).map((x) => Math.abs(x as number)))))
+    const seen = tries.filter((t) => t <= (top ?? domain.max ?? Infinity)).map(both).filter((y) => y.every(Number.isFinite))
+    if (seen.length > 3 && seen.every(([l, r]) => Math.abs(l - r) <= 1e-13 * Math.max(Math.abs(l), Math.abs(r)))) {
+      steps.push({ key: 'substitute', latex: toLatex(substituted) }, { key: 'identity' })
+      return { solutions: [], steps }
+    }
+  }
   if (!found.length && occurs > 1) {
     steps.push({ key: 'substitute', latex: toLatex(substituted) })
     if (polynomial(bin('-', eq.l, eq.r), unknown, inner)) {
@@ -173,16 +208,25 @@ export function solveFormula(equation: string, unknown: string, given: Record<st
   }
   if (!found.length) {
     // Last resort: scan the domain. Integer unknowns (a term number, say) are simply tried in turn.
-    const f = compile(bin('-', eq.l, eq.r), env.angle)
-    const scope = numericScope(inner)
-    const g = (t: number) => { scope[unknown] = t; return f(scope) }
     const candidates: number[] = []
     if (domain.integer) {
-      for (let k = Math.max(0, domain.min ?? 0); k <= 5000 && candidates.length < 4; k++) if (Math.abs(g(k)) < 1e-7) candidates.push(k)
+      const close: number[] = []
+      for (let k = Math.max(0, Math.ceil(low)); k <= Math.min(5000, domain.max ?? 5000) && candidates.length < 4; k++) {
+        const [l, r] = both(k)
+        const off = Math.abs(l - r)
+        const full = off <= 1e-12 * Math.max(Math.abs(l), Math.abs(r))
+        // Whole results are compared digit by digit: 13983817 is not a number of combinations of 6.
+        if (!full && (off >= 1e-7 || (Number.isSafeInteger(l) && Number.isSafeInteger(r)))) continue
+        if (accept({ value: k, exact: X.rational(k) })) (full ? candidates : close).push(k)
+      }
+      // A result that was rounded when it was typed is met only nearly; a perfect fit goes first.
+      if (!candidates.length) candidates.push(...close.slice(0, 4))
+      // Where the algebra broke down, only an isolated answer is one: qⁿ fades, and then every large n seems to fit.
+      if (failed && candidates.length === 4) candidates.length = 0
     } else {
-      const high = top ?? domain.max ?? 1000
-      const low = top !== null ? 0 : (domain.min ?? -1000)
-      for (const [a, b] of [[Math.max(low, -10), Math.min(high, 10)], [low, high]]) candidates.push(...findRoots(g, a, b, 4000))
+      const near = [Math.max(low, -10), Math.min(high, 10)]
+      const grid = [[low, high], near].flatMap(([a, b]) => (b > a ? Array.from({ length: 4001 }, (_, i) => a + ((b - a) * i) / 4000) : []))
+      candidates.push(...searchRoots((t) => both(t)[0], (t) => both(t)[1], [...new Set(grid)].sort((a, b) => a - b)).roots)
     }
     const hits = candidates.map((c) => snap(c, 1e-9)).filter((c) => accept({ value: c, exact: null }))
     if (hits.length) {
@@ -194,6 +238,7 @@ export function solveFormula(equation: string, unknown: string, given: Record<st
   found = found.sort((a, b) => a.value - b.value).slice(0, 6)
   if (domain.angle && found.length === 2) steps.push({ key: 'supplement' })
   if (rejected && found.length) steps.push({ key: 'rejected' })
+  if (!found.length && failed) throw failed as CalcError
   if (!found.length) throw new CalcError('NO_SOLUTION', undefined, { name: unknown })
   const unit = top !== null && env.angle === 'DEG' ? '^{\\circ}' : ''
   steps.push({

@@ -11,7 +11,7 @@ function nice(x: number, digits: number, exact: boolean): Shown {
   if (exact && Number.isFinite(x) && !Number.isInteger(x)) {
     for (let d = 2; d <= 60; d++) {
       const n = Math.round(x * d)
-      if (Math.abs(x - n / d) < 1e-13 * Math.max(1, Math.abs(x))) {
+      if (n && Math.abs(x - n / d) < 1e-13 * Math.max(1, Math.abs(x))) {
         const e = X.rational(n, d)
         return { latex: X.toLatex(e), plain: X.toPlain(e) }
       }

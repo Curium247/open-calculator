@@ -12,6 +12,9 @@ export interface Token extends Span {
   text: string
 }
 
+/** Greek names become letters. Own keys only: "constructor" is a word people can type too. */
+const spelled = (name: string): string => (Object.hasOwn(GREEK, name) ? GREEK[name] : name)
+
 const SUPERS: Record<string, string> = {
   '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-', 'ⁿ': 'n',
 }
@@ -72,7 +75,7 @@ export function tokenize(src: string, known: ReadonlySet<string> = new Set()): {
     i = end
   }
   const pushName = (raw: string, end: number) => {
-    const canonical = known.has(raw) ? raw : (GREEK[raw] ?? raw)
+    const canonical = known.has(raw) ? raw : spelled(raw)
     if (canonical === 'mod' && !known.has(raw)) push('op', 'mod', end)
     else {
       const fn = known.has(raw) ? null : resolveFn(raw)
@@ -97,7 +100,7 @@ export function tokenize(src: string, known: ReadonlySet<string> = new Set()): {
       if (ANS.has(full)) { push('name', 'Ans', i + full.length); continue }
       if (known.has(full)) { push('name', full, i + full.length); continue }
       if (sub && !resolveFn(letters)) {
-        push('name', (GREEK[letters] ?? letters) + sub + digits, i + full.length)
+        push('name', spelled(letters) + sub + digits, i + full.length)
         continue
       }
       if (digits && resolveFn(letters + digits)) { pushName(letters + digits, i + letters.length + digits.length); continue }
@@ -117,7 +120,7 @@ export function tokenize(src: string, known: ReadonlySet<string> = new Set()): {
 
     if (c === '{') {
       const s = /^\{\s*([A-Za-z\u0391-\u03c9]?[A-Za-z0-9_\u0391-\u03c9]*)\s*\}/.exec(rest)
-      if (s) { push('slot', GREEK[s[1]] ?? s[1], i + s[0].length); continue }
+      if (s) { push('slot', spelled(s[1]), i + s[0].length); continue }
     }
 
     const two = src.slice(i, i + 2)

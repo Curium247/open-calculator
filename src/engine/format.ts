@@ -3,6 +3,9 @@ export function formatNumber(x: number, digits = 10): string {
   if (Number.isNaN(x)) return '—'
   if (!Number.isFinite(x)) return x > 0 ? '∞' : '-∞'
   if (x === 0) return '0'
+  // Digits before the decimal point are never dropped: 152414703552 is not 152414700000.
+  const whole = Math.abs(x) < 1e12 ? Math.floor(Math.log10(Math.abs(x))) + 1 : 0
+  digits = Math.max(digits, whole)
   const r = Number(x.toPrecision(digits))
   const a = Math.abs(r)
   if (a >= 1e12 || a < 1e-6) {

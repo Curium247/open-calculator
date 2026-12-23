@@ -1,6 +1,7 @@
 import type { Node, RelNode } from './ast'
 import { CalcError, type Diagnostic } from './errors'
 import { evalExact, evaluate, type Env, type Value } from './evaluate'
+import * as X from './exact'
 import type { Exact } from './exact'
 import { toLatex } from './latex'
 import { freeVars, isConstant } from './names'
@@ -54,14 +55,21 @@ export function evaluateLine(src: string, env: Env): LineResult {
 function outcomeOf(n: Node, src: string, env: Env): Outcome {
   if (n.type === 'rel') return relation(n, src, env)
   if (n.type === 'chain') {
-    const free = [...freeVars(n)].filter((v) => !(v in env.vars))
+    const free = [...freeVars(n)].filter((v) => !Object.hasOwn(env.vars, v))
     return free.length ? { kind: 'curve' } : { kind: 'truth', holds: evaluate(n, env) === 1 }
   }
   // x² − 4 on its own, or a point list, is something to draw rather than a mistake.
   const open = [...freeVars(n)].filter((v) => !Object.hasOwn(env.vars, v) && !Object.hasOwn(env.broken, v) && !(v === 'i' && env.complex))
   if ((open.length > 0 && open.every((v) => ['x', 'y', 'θ', 't'].includes(v))) || (open.length === 0 && (n.type === 'tuple' || n.type === 'list'))) return { kind: 'curve' }
+  return { kind: 'value', ...compute(n, env) }
+}
+
+/** The decimal value and, where there is one, the exact form. A fraction's decimal comes from the fraction. */
+function compute(n: Node, env: Env): { value: Value; exact: Exact | null } {
   const value = evaluate(n, env)
-  return { kind: 'value', value, exact: typeof value === 'number' ? evalExact(n, env) : null }
+  const exact = typeof value === 'number' ? evalExact(n, env) : null
+  const f = exact && X.asFraction(exact)
+  return { value: f ? f.valueOf() : value, exact }
 }
 
 function relation(n: RelNode, src: string, env: Env): Outcome {
@@ -70,12 +78,12 @@ function relation(n: RelNode, src: string, env: Env): Outcome {
 
   if (n.op === '=' && n.l.type === 'var') {
     const name = n.l.name
-    if (isConstant(name)) throw new CalcError('READONLY_CONSTANT', n.l.span, { name })
+    // i and Ans mean something of their own; a stored value would quietly shadow them.
+    if (isConstant(name) || ['i', 'Ans', 'ans'].includes(name)) throw new CalcError('READONLY_CONSTANT', n.l.span, { name })
     const right = freeVars(n.r)
     if (!right.has(name)) {
       if ([...right].every((v) => Object.hasOwn(env.vars, v) || Object.hasOwn(env.broken, v) || (v === 'i' && env.complex))) {
-        const value = evaluate(n.r, env)
-        return { kind: 'assign', name, expr: src.slice(n.r.span.start, n.r.span.end), value, exact: typeof value === 'number' ? evalExact(n.r, env) : null }
+        return { kind: 'assign', name, expr: src.slice(n.r.span.start, n.r.span.end), ...compute(n.r, env) }
       }
       if (['y', 'r', 'f'].includes(name)) return { kind: 'curve' }
     }
@@ -91,7 +99,10 @@ function relation(n: RelNode, src: string, env: Env): Outcome {
     }
     return { kind: 'truth', holds: evaluate(n, env) === 1 }
   }
-  if (n.op === '=') return { kind: 'equation', result: solveEquation(n, unknown, env) }
+  if (n.op === '=') {
+    const result = solveEquation(n, unknown, env)
+    return result.region === undefined ? { kind: 'equation', result } : { kind: 'inequality', latex: result.region, steps: result.steps, unknown }
+  }
   const ineq = solveInequality(n, unknown, env)
   return ineq ? { kind: 'inequality', latex: ineq.latex, steps: ineq.steps, unknown } : { kind: 'curve' }
 }
@@ -104,7 +115,7 @@ export function hintSteps(line: LineResult, env: Env): Step[] {
   if (n?.type !== 'call' || (n.fn !== 'deriv' && n.fn !== 'int') || n.args[1]?.type !== 'var') return []
   const x = n.args[1].name
   if (n.fn === 'deriv') return derivativeSteps(n.args[0], x, env)
-  const F = antiderivative(n.args[0], x)
+  const F = antiderivative(n.args[0], x, env.angle)
   if (!F || o.kind !== 'value') return []
   return [
     { key: 'antideriv', latex: `F(${x})=${toLatex(F)}` },
