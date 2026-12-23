@@ -26,7 +26,7 @@ export function sanityWarnings(root: Node, angle: AngleMode, src: string): Diagn
         out.push({ severity: 'warning', code: 'DEG_LOOKS_RAD', span: n.span, params: { fn: n.fn }, fixes: [{ labelKey: 'toRad', action: { type: 'angle', mode: 'RAD' } }] })
       }
     }
-    if (angle !== 'RAD' && n.type === 'call' && (n.fn === 'deriv' || n.fn === 'int')) {
+    if (angle !== 'RAD' && n.type === 'call' && ['deriv', 'int', 'lim'].includes(n.fn)) {
       const name = n.args[1]?.type === 'var' ? n.args[1].name : ''
       let trig = false
       walk(n.args[0], (x) => { if (x.type === 'call' && TRIG.has(x.fn) && freeVars(x).has(name)) trig = true })
