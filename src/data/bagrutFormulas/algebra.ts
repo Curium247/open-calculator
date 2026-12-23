@@ -18,7 +18,7 @@ export const algebra: Formula[] = [
   },
   {
     id: 'discriminant', category: 'algebra', levels: ['3', '4', '5'],
-    title: b('Discriminant', 'דיסקרימיננטה'), desc: b('Δ > 0: two real roots. Δ = 0: one. Δ < 0: none.', 'Δ > 0: שני פתרונות ממשיים. Δ = 0: פתרון אחד. Δ < 0: אין פתרון ממשי.'),
+    title: b('Discriminant', 'דיסקרימיננטה'), desc: b('Δ > 0: two real roots. Δ = 0: one. Δ < 0: no real roots.', 'Δ > 0: שני פתרונות ממשיים. Δ = 0: פתרון אחד. Δ < 0: אין פתרון ממשי.'),
     equation: 'Δ = b^2 - 4a c',
     vars: [fv('Δ', 'discriminant', 'דיסקרימיננטה'), fv('b', 'coefficient of x', 'המקדם של x', '5'), fv('a', 'coefficient of x²', 'המקדם של x²', '1'), fv('c', 'constant term', 'האיבר החופשי', '4')],
     graph: { exprs: ['y = a*x^2 + b*x + c'], sliders: { a: [1, -5, 5, 0.1], b: [2, -10, 10, 0.5], c: [1, -10, 10, 0.5] } },
@@ -58,7 +58,7 @@ export const algebra: Formula[] = [
     id: 'square-difference', category: 'algebra', levels: ['3', '4', '5'],
     title: b('Square of a difference', 'נוסחת כפל מקוצר: ריבוע הפרש'), desc: b('Factoring identity, true for all a and b.', 'זהות הנכונה לכל a ו־b.'),
     latex: '(a-b)^{2}=a^{2}-2ab+b^{2}', insert: '({a}-{b})^2 = {a}^2 - 2*{a}*{b} + {b}^2',
-    vars: [fv('a', 'first term', 'איבר ראשון'), fv('b', 'second term', 'איבר שני')], tags: ['factoring'],
+    vars: [fv('a', 'first term', 'איבר ראשון'), fv('b', 'second term', 'איבר שני')], tags: ['factoring', 'פירוק לגורמים'],
   },
   {
     id: 'difference-squares', category: 'algebra', levels: ['3', '4', '5'],
@@ -70,7 +70,7 @@ export const algebra: Formula[] = [
     id: 'cubes', category: 'algebra', levels: ['5', 'ext'],
     title: b('Sum and difference of cubes', 'סכום והפרש קוביות'), desc: b('The quadratic factor has no real roots.', 'לגורם הריבועי אין שורשים ממשיים.'),
     latex: 'a^{3}\\pm b^{3}=(a\\pm b)(a^{2}\\mp ab+b^{2})', insert: '{a}^3 + {b}^3 = ({a}+{b})*({a}^2 - {a}*{b} + {b}^2)',
-    vars: [fv('a', 'first term', 'איבר ראשון'), fv('b', 'second term', 'איבר שני')],
+    vars: [fv('a', 'first term', 'איבר ראשון'), fv('b', 'second term', 'איבר שני')], tags: ['factoring', 'פירוק לגורמים'],
   },
   {
     id: 'percent-change', category: 'algebra', levels: ['3', '4', '5'],
@@ -82,7 +82,7 @@ export const algebra: Formula[] = [
     id: 'growth-decay', category: 'algebra', levels: ['3', '4', '5'],
     title: b('Exponential growth and decay', 'גדילה ודעיכה מעריכית'), desc: b('q > 1 grows, 0 < q < 1 decays.', 'q > 1 גדילה, 0 < q < 1 דעיכה.'),
     equation: 'M_t = M_0 q^t',
-    vars: [fv('M_t', 'amount after time t', 'הכמות לאחר זמן t'), fv('M_0', 'initial amount', 'הכמות ההתחלתית', '500'), fv('q', 'factor per time unit', 'קצב הגידול ליחידת זמן', '1.2', { min: 0 }), fv('t', 'time', 'זמן', '3')],
+    vars: [fv('M_t', 'amount after time t', 'הכמות לאחר זמן t'), fv('M_0', 'initial amount', 'הכמות ההתחלתית', '500'), fv('q', 'factor per time unit', 'גורם הגדילה או הדעיכה ליחידת זמן', '1.2', { min: 0, open: true }), fv('t', 'time', 'זמן', '3')],
     graph: { exprs: ['y = M*q^x'], sliders: { M: [2, 0.5, 10, 0.1], q: [1.4, 0.2, 3, 0.05] } }, tags: ['גדילה', 'דעיכה', 'half-life'],
   },
   {
@@ -93,8 +93,8 @@ export const algebra: Formula[] = [
   {
     id: 'change-of-base', category: 'algebra', levels: ['4', '5'],
     title: b('Definition of the logarithm', 'הגדרת הלוגריתם'), desc: b('log to base b of x is the power that turns b into x.', 'לוגריתם של x בבסיס b הוא המעריך שבו מעלים את b כדי לקבל x.'),
-    latex: 'y=\\log_{b}x\\iff b^{y}=x', equation: 'x = b^y',
-    vars: [fv('x', 'argument', 'הארגומנט'), fv('b', 'base', 'הבסיס', '2', { min: 0 }), fv('y', 'logarithm', 'הלוגריתם', '5')],
+    latex: 'y=\\log_{b}x\\iff b^{y}=x', equation: 'x = b^y', possible: (v) => Math.abs(v.b - 1) > 1e-12,
+    vars: [fv('x', 'argument', 'הארגומנט'), fv('b', 'base', 'הבסיס', '2', { min: 0, open: true }), fv('y', 'logarithm', 'הלוגריתם', '5')],
     graph: { exprs: ['y = b^x', 'y = log(x, b)', 'y = x'], sliders: { b: [2, 1.1, 5, 0.1] } },
   },
 ]

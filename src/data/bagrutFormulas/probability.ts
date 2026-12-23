@@ -19,7 +19,7 @@ export const probability: Formula[] = [
   {
     id: 'median-mode', category: 'probability', levels: ['3', '4', '5'], tags: ['חציון', 'שכיח'],
     title: b('Median and mode', 'חציון ושכיח'), desc: b('Median: the middle of the sorted data (average the two middle values when n is even). Mode: the most frequent value.', 'חציון: הערך האמצעי בנתונים ממוינים (ממוצע שני האמצעיים כאשר n זוגי). שכיח: הערך הנפוץ ביותר.'),
-    latex: '\\text{Me}=\\begin{cases}x_{\\frac{n+1}{2}}&n\\text{ odd}\\\\ \\frac{x_{n/2}+x_{n/2+1}}{2}&n\\text{ even}\\end{cases}', insert: '({x_1} + {x_2})/2',
+    latex: '\\text{Me}=\\begin{cases}x_{\\frac{n+1}{2}}&n=1,3,5,\\dots\\\\[0.6em] \\frac{x_{n/2}+x_{n/2+1}}{2}&n=2,4,6,\\dots\\end{cases}', insert: '({x_1} + {x_2})/2',
     vars: [fv('x_1', 'lower middle value', 'הערך האמצעי הנמוך'), fv('x_2', 'upper middle value', 'הערך האמצעי הגבוה')],
   },
   {
@@ -31,7 +31,7 @@ export const probability: Formula[] = [
   {
     id: 'z-score', category: 'probability', levels: ['3', '4', '5'], tags: ['normal', 'ציון תקן', 'התפלגות נורמלית'],
     title: b('Standard score (z)', 'ציון תקן'), desc: b('How many standard deviations x lies from the mean.', 'מספר סטיות התקן שבין x לממוצע.'),
-    equation: 'z = (x - μ)/σ', vars: [fv('z', 'standard score', 'ציון תקן'), fv('x', 'value', 'ערך', '85'), fv('μ', 'mean', 'ממוצע', '70'), fv('σ', 'standard deviation', 'סטיית תקן', '10', { min: 0 })],
+    equation: 'z = (x - μ)/σ', vars: [fv('z', 'standard score', 'ציון תקן'), fv('x', 'value', 'ערך', '85'), fv('μ', 'mean', 'ממוצע', '70'), fv('σ', 'standard deviation', 'סטיית תקן', '10', { min: 0, open: true })],
   },
   {
     id: 'normal-curve', category: 'probability', levels: ['3', '4', '5'], tags: ['bell curve', 'עקומת פעמון', 'התפלגות נורמלית'],
@@ -49,19 +49,19 @@ export const probability: Formula[] = [
   {
     id: 'bayes', category: 'probability', levels: ['4', '5'], tags: ['בייס', 'הסתברות מותנית'],
     title: b("Bayes' theorem", 'נוסחת בייס'), desc: b('Reverses a conditional probability.', 'היפוך הסתברות מותנית.'),
-    equation: 'P = L A/B', latex: 'P(A|B)=\\frac{P(B|A)\\cdot P(A)}{P(B)}',
+    equation: 'P = L A/B', possible: (v) => v.B <= v.L * v.A + 1 - v.A + 1e-9, latex: 'P(A|B)=\\frac{P(B|A)\\cdot P(A)}{P(B)}',
     vars: [fv('P', 'P(A|B)', 'P(A|B)', undefined, p01), fv('L', 'P(B|A)', 'P(B|A)', '0.9', p01), fv('A', 'P(A)', 'P(A)', '0.02', p01), fv('B', 'P(B)', 'P(B)', '0.05', p01)],
   },
   {
     id: 'total-probability', category: 'probability', levels: ['4', '5'], tags: ['tree', 'עץ הסתברויות', 'הסתברות שלמה'],
     title: b('Tree rule (total probability)', 'נוסחת ההסתברות השלמה'), desc: b('Multiply along each branch, then add the branches that end in B.', 'כופלים לאורך כל ענף ומחברים את הענפים המסתיימים ב־B.'),
     equation: 'B = A L + (1 - A) K', latex: "P(B)=P(A)P(B|A)+P(\\bar{A})P(B|\\bar{A})",
-    vars: [fv('B', 'P(B)', 'P(B)', undefined, p01), fv('A', 'P(A)', 'P(A)', '0.3', p01), fv('L', 'P(B|A)', 'P(B|A)', '0.8', p01), fv('K', 'P(B|not A)', 'P(B|לא A)', '0.1', p01)],
+    vars: [fv('B', 'P(B)', 'P(B)', undefined, p01), fv('A', 'P(A)', 'P(A)', '0.3', p01), fv('L', 'P(B|A)', 'P(B|A)', '0.8', p01), fv('K', 'P(B|not A)', 'P(B|Ā)', '0.1', p01)],
   },
   {
     id: 'union', category: 'probability', levels: ['3', '4', '5'], tags: ['table', 'טבלה דו־ממדית', 'איחוד'],
     title: b('Addition rule', 'הסתברות האיחוד'), desc: b('Subtract the overlap so it is not counted twice.', 'מחסרים את החיתוך כדי שלא ייספר פעמיים.'),
-    equation: 'U = A + B - I', latex: 'P(A\\cup B)=P(A)+P(B)-P(A\\cap B)',
+    equation: 'U = A + B - I', possible: (v) => v.I <= Math.min(v.A, v.B) + 1e-9, latex: 'P(A\\cup B)=P(A)+P(B)-P(A\\cap B)',
     vars: [fv('U', 'P(A∪B)', 'P(A∪B)', undefined, p01), fv('A', 'P(A)', 'P(A)', '0.5', p01), fv('B', 'P(B)', 'P(B)', '0.4', p01), fv('I', 'P(A∩B)', 'P(A∩B)', '0.2', p01)],
   },
   {
@@ -78,7 +78,7 @@ export const probability: Formula[] = [
   {
     id: 'combinations', category: 'probability', levels: ['4', '5'], tags: ['קומבינטוריקה', 'צירופים'],
     title: b('Combinations', 'צירופים'), desc: b('Ways to choose k of n when order does not matter.', 'מספר הדרכים לבחור k מתוך n ללא חשיבות לסדר.'),
-    equation: 'C = n!/(k! (n - k)!)', latex: '\\binom{n}{k}=\\frac{n!}{k!\\,(n-k)!}', insert: 'nCr({n}, {k})',
+    equation: 'C = nCr(n, k)', latex: '\\binom{n}{k}=\\frac{n!}{k!\\,(n-k)!}', insert: 'nCr({n}, {k})',
     vars: [fv('C', 'number of choices', 'מספר הבחירות'), fv('n', 'items', 'מספר העצמים', '7', int0), fv('k', 'chosen', 'מספר הנבחרים', '3', int0)],
   },
 ]

@@ -1,5 +1,5 @@
 import { ChartSpline, CornerDownLeft, Equal, Pencil, Plus, Search, Trash2 } from 'lucide-react'
-import { memo, useDeferredValue, useMemo, useState } from 'react'
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { CATEGORIES, formulaLatex, FORMULAS, LEVELS, searchFormulas, type Category, type Formula, type Level } from '@/data/bagrutFormulas'
 import { nameLatex } from '@/engine/latex'
 import { fmt, useLang, useT } from '@/i18n'
@@ -8,7 +8,9 @@ import { asFormula, useFormulas, type CustomFormula } from '@/store/formulas'
 import { useUi } from '@/store/ui'
 import { Drawer } from '../common/Drawer'
 import { Tex } from '../common/Tex'
+import { bidi } from './bidi'
 import { CustomForm } from './CustomForm'
+import { reveal } from './reveal'
 import { SolverForm } from './SolverForm'
 
 export function FormulaDrawer() {
@@ -20,6 +22,14 @@ export function FormulaDrawer() {
   const [level, setLevel] = useState<Level | null>(null)
   const [category, setCategory] = useState<Category | null>(null)
   const [editing, setEditing] = useState<CustomFormula | 'new' | null>(null)
+  const typed = useRef(query)
+  // A formula picked in the command palette must not be hidden by filters left over from earlier.
+  useEffect(() => {
+    if (query === typed.current) return
+    typed.current = query
+    setLevel(null)
+    setCategory(null)
+  }, [query])
   const q = useDeferredValue(query)
   const all = useMemo(() => [...FORMULAS, ...custom.map(asFormula)], [custom])
   const list = useMemo(() => searchFormulas(all, q, level, category), [all, q, level, category])
@@ -32,7 +42,7 @@ export function FormulaDrawer() {
           <label className="relative block">
             <span className="sr-only">{t.formulas.search}</span>
             <Search size={16} aria-hidden className="absolute start-3 top-1/2 -translate-y-1/2 text-ink-2" />
-            <input type="search" className="field !ps-9" placeholder={t.formulas.search} value={query} onChange={(e) => setUi({ formulaQuery: e.target.value })} />
+            <input type="search" className="field !ps-9" placeholder={t.formulas.search} value={query} onChange={(e) => { typed.current = e.target.value; setUi({ formulaQuery: e.target.value }) }} />
           </label>
           <div role="group" aria-label={t.formulas.ownLevel} className="flex flex-wrap gap-1.5">
             <button type="button" className="chip" aria-pressed={!level} onClick={() => setLevel(null)}>{t.formulas.all}</button>
@@ -61,9 +71,11 @@ export function FormulaDrawer() {
 const Card = memo(function Card({ f, onEdit }: { f: Formula; onEdit: () => void }) {
   const t = useT()
   const lang = useLang()
-  const [solving, setSolving] = useState<string | null>(null)
+  const [chosen, setSolving] = useState<string | null>(null)
   const latex = useMemo(() => formulaLatex(f), [f])
   const solvable = !!f.equation && f.vars.length > 0
+  // Editing one's own formula can take the chosen unknown away.
+  const solving = solvable && chosen !== null ? (f.vars.some((v) => v.name === chosen) ? chosen : f.vars[0].name) : null
   const other = lang === 'he' ? 'en' : 'he'
   const own = f.category === 'custom'
   return (
@@ -77,21 +89,21 @@ const Card = memo(function Card({ f, onEdit }: { f: Formula; onEdit: () => void 
       </div>
       <div className="sheet mt-2.5 overflow-x-auto overflow-y-hidden border-y border-line px-3.5 py-4 text-lg" dir="ltr"><Tex display>{latex}</Tex></div>
       <div className="flex flex-col gap-2.5 px-3.5 py-3">
-        {f.desc[lang] && <p className="text-sm leading-relaxed text-ink-2">{f.desc[lang]}</p>}
+        {f.desc[lang] && <p className="text-sm leading-relaxed text-ink-2">{bidi(f.desc[lang])}</p>}
         {f.vars.some((v) => v[lang]) && (
           <ul className="flex flex-wrap gap-1.5" aria-label={t.formulas.legend}>
             {f.vars.map((v) => (
               <li key={v.name}>
                 <button type="button" className="inline-flex min-h-7 items-center gap-1.5 rounded-ctl border border-line px-2 text-xs text-ink-2 enabled:hover:bg-accent-soft enabled:hover:text-ink disabled:cursor-default" aria-pressed={solving === v.name} disabled={!solvable} title={solvable ? fmt(t.formulas.solveNow, { name: v.name }) : undefined} onClick={() => setSolving(v.name)}>
-                  <Tex className="text-ink">{nameLatex(v.name)}</Tex> {v[lang]}
+                  <Tex className="text-ink">{nameLatex(v.name)}</Tex> {bidi(v[lang])}
                 </button>
               </li>
             ))}
           </ul>
         )}
         <div className="flex flex-wrap gap-1.5">
-          <button type="button" className="btn btn-sm" onClick={() => insertTemplate(f)}><CornerDownLeft size={14} className="rtl:-scale-x-100" aria-hidden /> {t.formulas.insert}</button>
-          {f.graph && <button type="button" className="btn btn-sm" onClick={() => graphFormula(f)}><ChartSpline size={14} aria-hidden /> {t.formulas.graph}</button>}
+          <button type="button" className="btn btn-sm" onClick={() => { insertTemplate(f); reveal() }}><CornerDownLeft size={14} className="rtl:-scale-x-100" aria-hidden /> {t.formulas.insert}</button>
+          {f.graph && <button type="button" className="btn btn-sm" onClick={() => { graphFormula(f); reveal() }}><ChartSpline size={14} aria-hidden /> {t.formulas.graph}</button>}
           {solvable && <button type="button" className="btn btn-sm" aria-expanded={!!solving} aria-pressed={!!solving} onClick={() => setSolving(solving ? null : f.vars[0].name)}><Equal size={14} aria-hidden /> {t.formulas.solve}</button>}
           {own && (
             <span className="ms-auto flex">

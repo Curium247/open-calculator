@@ -21,7 +21,7 @@ export const sequences: Formula[] = [
   {
     id: 'geometric-term', category: 'sequences', levels: ['3', '4', '5'], tags: ['סדרה הנדסית'],
     title: b('Geometric sequence: nth term', 'סדרה הנדסית: האיבר ה־n'), desc: b('Each term is multiplied by the same ratio q.', 'כל איבר מתקבל מקודמו בכפל במנה q.'),
-    equation: 'a_n = a_1 q^(n - 1)', vars: [fv('a_n', 'nth term', 'האיבר ה־n'), fv('a_1', 'first term', 'האיבר הראשון', '3'), fv('q', 'common ratio', 'מנת הסדרה', '2'), n('6')],
+    equation: 'a_n = a_1 q^(n - 1)', vars: [fv('a_n', 'nth term', 'האיבר ה־n'), fv('a_1', 'first term', 'האיבר הראשון', '3'), fv('q', 'common ratio', 'מנת הסדרה', '2', { nonzero: true }), n('6')],
   },
   {
     id: 'geometric-sum', category: 'sequences', levels: ['3', '4', '5'], tags: ['סדרה הנדסית'],
@@ -32,7 +32,7 @@ export const sequences: Formula[] = [
     id: 'geometric-infinite', category: 'sequences', levels: ['4', '5'], tags: ['סדרה הנדסית אינסופית'],
     title: b('Infinite geometric series', 'סדרה הנדסית אינסופית מתכנסת'), desc: b('Converges only when |q| < 1.', 'מתכנסת רק כאשר |q| < 1.'),
     equation: 'S = a_1/(1 - q)', latex: 'S_{\\infty}=\\frac{a_1}{1-q},\\quad |q|<1',
-    vars: [fv('S', 'infinite sum', 'הסכום האינסופי'), fv('a_1', 'first term', 'האיבר הראשון', '8'), fv('q', 'common ratio', 'מנת הסדרה', '0.5', { min: -1, max: 1 })],
+    vars: [fv('S', 'infinite sum', 'הסכום האינסופי'), fv('a_1', 'first term', 'האיבר הראשון', '8'), fv('q', 'common ratio', 'מנת הסדרה', '0.5', { min: -1, max: 1, open: true })],
   },
   {
     id: 'recursion', category: 'sequences', levels: ['4', '5'], tags: ['כלל נסיגה'],

@@ -9,6 +9,8 @@ import { Segmented } from '../common/Segmented'
 import { ErrorHelper } from '../error-helper/ErrorHelper'
 import { Tex } from '../common/Tex'
 import { Outcome } from '../scientific/Outcome'
+import { numberText } from '../formulas/number'
+import { reveal } from '../formulas/reveal'
 
 type Cells = string[][]
 const OPS = [
@@ -29,8 +31,9 @@ export function MatrixTool() {
   const [op, setOp] = useState('A*B')
   const n = Number(size)
   const src = useMemo(() => {
-    const text = (m: Cells) => `[${m.slice(0, n).map((r) => r.slice(0, n).map((c) => c.trim() || '0').join(', ')).join('; ')}]`
-    return op.replace(/\bA\b/g, () => text(a)).replace(/\bB\b/g, () => text(b))
+    const text = (m: Cells) => `[${m.slice(0, n).map((r) => r.slice(0, n).map((c) => numberText(c) || '0').join(', ')).join('; ')}]`
+    // In one pass, so that a cell holding a stored variable called B is left alone.
+    return op.replace(/\b[AB]\b/g, (m) => text(m === 'A' ? a : b))
   }, [a, b, op, n])
   const line = evaluateLine(src, env)
   const grid = (name: 'A' | 'B', m: Cells, set: (m: Cells) => void) => (
@@ -52,7 +55,7 @@ export function MatrixTool() {
       </div>
       <div className="sheet overflow-x-auto overflow-y-hidden rounded-ctl border border-line p-4 text-lg text-accent" aria-live="polite" data-exact={exact}><Outcome line={line} /></div>
       <ErrorHelper src={src} diagnostics={line.diagnostics.map((d) => ({ ...d, fixes: [] }))} onChange={() => {}} />
-      <button type="button" className="btn self-start" onClick={() => inspect(src)}><CornerDownLeft size={15} className="rtl:-scale-x-100" aria-hidden /> {t.tools.insert}</button>
+      <button type="button" className="btn self-start" onClick={() => { inspect(src); reveal() }}><CornerDownLeft size={15} className="rtl:-scale-x-100" aria-hidden /> {t.tools.insert}</button>
     </div>
   )
 }
