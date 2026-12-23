@@ -68,7 +68,7 @@ export const he: Dict = {
     quotient: "נגזרת של מנה: (f'g − fg') / g²", power: 'נגזרת של חזקה', chain: 'כלל השרשרת: חיצונית × פנימית', exp: 'נגזרת מעריכית', ln: 'נגזרת לוגריתמית', trig: 'נגזרת טריגונומטרית', root: 'נגזרת של שורש',
   },
   app: { name: 'Open Calculator', skip: 'דילוג למחשבון', offline: 'מוכן לעבודה ללא חיבור' },
-  common: { close: 'סגירה', cancel: 'ביטול', save: 'שמירה', remove: 'מחיקה', copy: 'העתקה', copied: 'הועתק', saved: 'הקובץ נשמר', failed: 'הפעולה לא הצליחה. נסו שוב.', reset: 'איפוס', add: 'הוספה', edit: 'עריכה', from: 'מ־', to: 'עד', done: 'סיום', more: 'עוד', search: 'חיפוש' },
+  common: { close: 'סגירה', cancel: 'ביטול', save: 'שמירה', remove: 'מחיקה', copy: 'העתקה', copied: 'הועתק', saved: 'הקובץ נשמר', failed: 'הפעולה לא הצליחה. נסו שוב.', storageFull: 'האחסון מלא, ולכן שינויים חדשים לא נשמרים. מחקו חלק מההיסטוריה או סביבת עבודה.', badLink: 'הקישור פגום או חלקי.', reset: 'איפוס', add: 'הוספה', edit: 'עריכה', from: 'מ־', to: 'עד', done: 'סיום', more: 'עוד', search: 'חיפוש' },
   mode: { label: 'מצב המחשבון', standard: 'רגיל', graphing: 'גרפי', split: 'תצוגה מפוצלת' },
   header: { formulas: 'נוסחאות', tools: 'כלים', settings: 'הגדרות', workspaces: 'סביבות עבודה', shortcuts: 'קיצורי מקלדת', palette: 'חיפוש פקודות', undo: 'ביטול פעולה', redo: 'ביצוע חוזר', angle: 'יחידת זווית', deg: 'מעלות', rad: 'רדיאנים', grad: 'גראד', language: 'English', history: 'היסטוריה', variables: 'משתנים' },
   calc: {
