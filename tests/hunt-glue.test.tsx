@@ -41,3 +41,30 @@ describe('undo after opening a shared graph', () => {
     expect(graph().items.map((i) => i.src)).toEqual(['y = a*x + b'])
   })
 })
+
+describe('the angle unit a preset or a link switches', () => {
+  const angle = () => useSettings.getState().angle
+  const preset = { exprs: ['y = sin(x)'], angle: 'RAD' } as Parameters<ReturnType<typeof graph>['loadPreset']>[0]
+  const open = {
+    preset: () => graph().loadPreset(preset),
+    link: () => { useSettings.getState().set({ angle: 'RAD' }); const hash = encodeGraph(); useSettings.getState().set({ angle: 'DEG' }); openSharedGraph(hash) },
+  }
+  it.each(['preset', 'link'] as const)('comes back on undo and switches again on redo: %s', (from) => {
+    open[from]()
+    expect(angle()).toBe('RAD')
+    graph().undo(); expect(angle()).toBe('DEG')
+    graph().redo(); expect(angle()).toBe('RAD')
+    graph().undo(); expect(angle()).toBe('DEG')
+  })
+  it('stays when it was chosen by hand afterwards', async () => {
+    open.preset(); await Promise.resolve()
+    useSettings.getState().set({ angle: 'GRAD' })
+    graph().undo(); expect(angle()).toBe('GRAD')
+    graph().redo(); expect(angle()).toBe('GRAD')
+  })
+  it('is left alone by undo of an ordinary step', async () => {
+    open.preset(); await Promise.resolve()
+    graph().add('y = 2'); useSettings.getState().set({ angle: 'DEG' })
+    graph().undo(); expect(angle()).toBe('DEG')
+  })
+})
