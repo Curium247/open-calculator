@@ -5,9 +5,11 @@ import { ExpressionList } from '@/components/graphing/ExpressionList'
 import { areaBetween, plotOf, signedArea, slopeOf } from '@/components/graphing/live'
 import { buildScene } from '@/components/graphing/scene'
 import { classify, type Curve } from '@/engine/graph/classify'
-import type { Palette } from '@/engine/graph/render'
+import { SvgPainter, type Painter } from '@/engine/graph/paint'
+import { drawScene, type Palette } from '@/engine/graph/render'
 import { HOME, STATS_DEFAULT, useGraph } from '@/store/graph'
 import { useCalc } from '@/store/calculator'
+import { useSettings } from '@/store/settings'
 import { decodeGraph, encodeGraph } from '@/store/share'
 import { currentEnv, useVars } from '@/store/variables'
 
@@ -64,6 +66,30 @@ describe('the view', () => {
     fireEvent.submit(box)
     expect(g().items).toHaveLength(1)
     expect(g().stats.mode).toBe('off')
+  })
+})
+
+describe('what reaches the canvas', () => {
+  const draw = (g2: Painter) => { const { scene, shapes } = buildScene(currentEnv().env, { ...g().view, w: 800, h: 600 }, { curves: Array(8).fill('#000'), ink: '#111', paper: '#fff' } as unknown as Palette, false); drawScene(g2, scene, shapes) }
+  /** Lines running the full width of the picture, at one height. */
+  const level = () => { const p = new SvgPainter(800, 600); draw(p); return [...p.toString().matchAll(/M(-?[\d.]+) (-?[\d.]+)L(-?[\d.]+) (-?[\d.]+)"/g)].map((m) => m.slice(1).map(Number)).filter(([a, b, c, d]) => c - a > 790 && Math.abs(b - d) < 0.1).map(([, y]) => y) }
+  it.each([['y=0.2x^2+0.16x+2.232', -0.4, 2.2], ['y=sin(x)', Math.PI / 2, 1]])('draws the level tangent of %s', (src, tangent, y) => {
+    useSettings.setState({ angle: 'RAD' })
+    g().add(src, { tangent })
+    for (let k = 0; k < 40; k++) {
+      g().setView({ cx: k * 0.037, cy: 0, ux: 0.025, uy: 0.025 })
+      expect(level().some((q) => Math.abs(q - (300 - y / 0.025)) < 0.1)).toBe(true)
+    }
+  })
+  it('writes numbers left to right on a Hebrew page', () => {
+    g().add('y=x')
+    const seen: string[] = []
+    const p = new SvgPainter(800, 600)
+    p.direction = 'inherit'
+    p.fillText = (s) => { seen.push(`${p.direction} ${s}`) }
+    draw(p)
+    expect(seen).toContain('ltr −2')
+    expect(seen.every((s) => s.startsWith('ltr '))).toBe(true)
   })
 })
 

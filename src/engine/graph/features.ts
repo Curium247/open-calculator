@@ -75,7 +75,11 @@ export function rootsOf(f: Fn1, a: number, b: number, samples = 900): number[] {
   const out = findRoots(f, a, b, samples).filter((r) => {
     const y = Math.abs(f(r))
     const near = [f(r - cell / 2), f(r + cell / 2)].map(Math.abs).filter(Number.isFinite)
-    return y === 0 || !near.length || y <= 1e-4 * Math.max(...near)
+    if (y === 0 || !near.length) return true
+    if (y > 1e-4 * Math.max(...near)) return false
+    // One side of a jump may only approach 0, as x² − 1 for x < 1 does; the join itself must reach it.
+    const beside = [f(r - cell * 1e-4), f(r + cell * 1e-4)].map(Math.abs).filter(Number.isFinite)
+    return !(Math.max(...beside) > 0.3 * Math.max(...near)) || Math.abs(f(snap(r, 1e-9))) <= y
   })
   let was = f(a)
   for (let i = 1; i <= samples; i++) {
