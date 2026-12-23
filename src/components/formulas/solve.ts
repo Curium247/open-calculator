@@ -8,7 +8,10 @@ import { nameLatex, toLatex } from '@/engine/latex'
 import { parse } from '@/engine/parser'
 import { show } from '@/engine/present'
 import { substitute } from '@/engine/symbolic'
+import type { Step } from '@/engine/steps'
+import { wholeSolutions } from './integer'
 import { numberText } from './number'
+import { balance, type Balance } from './weigh'
 
 /** A typed value that the quantity can never have, such as a side of −3 or a probability of 1.4. */
 export interface BadGiven { kind: 'bad'; name: string; need: 'nonzero' | 'above' | 'atLeast' | 'between' | 'inside' | 'whole'; min: string; max: string }
@@ -46,15 +49,7 @@ function readGiven(name: string, text: string, env: Env): { src: string; value: 
   return { src, value }
 }
 
-/** Both sides of the equation with the unknown set to x; null where they are undefined. */
-function sides(eq: RelNode, name: string, x: number, values: Record<string, number>, env: Env): [number, number] | null {
-  try {
-    const at: Env = { ...env, vars: { ...values, [name]: x }, exact: {}, broken: {} }
-    const [l, r] = [evaluate(eq.l, at), evaluate(eq.r, at)]
-    return typeof l === 'number' && typeof r === 'number' && Number.isFinite(l) && Number.isFinite(r) ? [l, r] : null
-  } catch { return null }
-}
-const same = (p: [number, number] | null, tolerance: number) => !!p && Math.abs(p[0] - p[1]) <= tolerance * Math.max(Math.abs(p[0]), Math.abs(p[1]))
+const same = (p: Balance | null, tolerance: number) => !!p && Math.abs(p.l - p.r) <= tolerance * Math.max(Math.abs(p.l), Math.abs(p.r))
 
 /** Functions that take the same time for every argument. */
 const QUICK = new Set(['sqrt', 'cbrt', 'root', 'abs', 'ln', 'log', 'log2', 'exp', 'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos', 'arctan'])
@@ -69,19 +64,23 @@ function refuseEndlessChoices(eq: RelNode, values: Record<string, number>, env: 
   })
 }
 
-/** What happens when the unknown drops out: 0·x = 0 is true for every value, 0·x = 1 for none. */
-function withoutUnknown(eq: RelNode, v: FormulaVar, values: Record<string, number>, env: Env): 'any' | 'none' | null {
+/** Both sides for values of the unknown spread over all it may be. */
+function probe(eq: RelNode, v: FormulaVar, values: Record<string, number>, wholes: number[], env: Env): (Balance | null)[] {
   const { min, max } = limits(v, env.angle)
-  // The very large and very small probes tell a coefficient of 0 from one that is merely tiny. Functions
+  // The very large and very small ones tell a coefficient of 0 from one that is merely tiny. Functions
   // that count up to their argument, such as nCr or a sum, would never finish with the large one.
   let counts = false
   walk(eq, (n) => { if (n.type === 'fact' || (n.type === 'call' && !QUICK.has(n.fn))) counts = true })
   const large = counts ? [] : [v.integer ? 1e15 : 1e150]
-  const probes = v.integer ? [min, min + 1, min + 4, min + 9, ...large] : Number.isFinite(max) ? [0.13, 0.47, 0.81].map((k) => min + k * (max - min)) : [1e-150, 1.37, 47.1, 1290, ...large]
-  const at = probes.map((x) => sides(eq, v.name, x, values, env))
-  if (at.every((p) => same(p, 1e-13))) return 'any'
-  return at.every((p) => p && p[0] === at[0]![0] && p[1] === at[0]![1]) ? 'none' : null
+  const upTo = wholes.filter((x) => x > min).flatMap((x) => [x, x - 1, ...(counts && x > 2000 ? [] : [Math.ceil((min + x) / 2)])])
+  const at = v.integer ? [min, min + 1, min + 4, min + 9, ...upTo, ...large] : Number.isFinite(max) ? [0.13, 0.47, 0.81].map((k) => min + k * (max - min)) : [1e-150, 1.37, 47.1, 1290, ...large]
+  return at.map((x) => balance(eq, v.name, x, values, env))
 }
+
+/** 0·x = 0: every value fits. Never concluded from a side that is 0 only for lack of digits. */
+const everyValueFits = (at: (Balance | null)[]) => at.every((p) => p && !p.lost && same(p, 1e-13))
+/** 0·x = 1: the unknown has no say, and no value fits. */
+const noValueFits = (at: (Balance | null)[]) => at.every((p) => p && !p.lost && p.l === at[0]!.l && p.r === at[0]!.r && p.l !== p.r)
 
 /**
  * The angle 0, 90° or 180° when the equation holds there. Rounding hides these from the solver: with
@@ -90,24 +89,25 @@ function withoutUnknown(eq: RelNode, v: FormulaVar, values: Record<string, numbe
 function landmark(eq: RelNode, v: FormulaVar, values: Record<string, number>, env: Env, tolerance = 1e-14): number | null {
   if (!v.angle) return null
   const half = HALF[env.angle]
-  return [half / 2, ...(v.flat ? [0, half] : [])].find((x) => same(sides(eq, v.name, x, values, env), tolerance)) ?? null
-}
-
-/** A short solution for such an angle: the numbers put in, and the angle that makes them true. */
-function atLandmark(eq: RelNode, name: string, x: number, texts: Record<string, string>, env: Env): FormulaResult {
-  const half = HALF[env.angle]
-  const exact = env.angle !== 'RAD' ? rational(x) : x === 0 ? rational(0) : evalExact(parse(x === half ? 'π' : 'π/2').node!, env)
-  const put = Object.entries(texts).reduce<Node>((n, [k, src]) => substitute(n, k, parse(src, new Set(Object.keys(env.vars))).node!), eq)
-  return {
-    solutions: [{ value: x, exact }],
-    steps: [
-      { key: 'formula', latex: toLatex(eq) }, { key: 'substitute', latex: toLatex(put) },
-      { key: 'result', latex: `${nameLatex(name)}=${show(x, exact, { digits: 8, exact: true }).latex}${env.angle === 'DEG' ? '^{\\circ}' : ''}` },
-    ],
-  }
+  return [half / 2, ...(v.flat ? [0, half] : [])].find((x) => same(balance(eq, v.name, x, values, env), tolerance)) ?? null
 }
 
 const OR = '\\;\\lor\\;'
+
+/** A short solution for answers found by checking values: the numbers put in, and what makes them true. */
+function checked(eq: RelNode, name: string, found: number[], texts: Record<string, string>, env: Env, how: Step[] = []): FormulaResult {
+  const half = HALF[env.angle]
+  const put = Object.entries(texts).reduce<Node>((n, [k, src]) => substitute(n, k, parse(src, new Set(Object.keys(env.vars))).node!), eq)
+  const solutions = found.map((value) => ({ value, exact: Number.isInteger(value) ? rational(value) : evalExact(parse(value === half ? 'π' : 'π/2').node!, env) }))
+  const unit = how.length || env.angle !== 'DEG' ? '' : '^{\\circ}'
+  return {
+    solutions,
+    steps: [
+      { key: 'formula', latex: toLatex(eq) }, { key: 'substitute', latex: toLatex(put) }, ...how,
+      { key: 'result', latex: solutions.map((s) => `${nameLatex(name)}=${show(s.value, s.exact, { digits: 8, exact: true }).latex}${unit}`).join(OR) },
+    ],
+  }
+}
 
 /** Solves a library formula, keeping to values its quantities can really have. Throws CalcError when there is no answer. */
 export function solveFor(f: Formula, unknown: string, given: Record<string, string>, env: Env): Answer {
@@ -126,12 +126,30 @@ export function solveFor(f: Formula, unknown: string, given: Record<string, stri
   const eq = parse(equation, new Set(f.vars.map((v) => v.name))).node
   if (eq?.type !== 'rel') throw new CalcError('SYNTAX', undefined, { token: equation })
   refuseEndlessChoices(eq, values, env)
-  const without = withoutUnknown(eq, target, values, env)
-  if (without === 'any') return { kind: 'any' }
-  if (without === 'none') throw new CalcError('NO_SOLUTION', undefined, { name: unknown })
+  const wholes = f.vars.filter((v) => v.integer && v.name !== unknown).map((v) => values[v.name])
+  const probes = probe(eq, target, values, wholes, env)
+  if (everyValueFits(probes)) return { kind: 'any' }
 
   const half = HALF[env.angle]
+  const solveWhole = (): FormulaResult => {
+    let result: FormulaResult | null = null
+    let failure: unknown
+    try { result = solveFormula(equation, unknown, texts, target, env) } catch (e) { failure = e }
+    let hints: number[] = []
+    // Without the demand for a whole number: a term copied with ten digits gives n = 1000.0000003.
+    try { hints = solveFormula(equation, unknown, texts, { min: target.min }, env).solutions.map((s) => s.value) } catch { /* the search below has to do */ }
+    const found = wholeSolutions(eq, unknown, target.min ?? 0, values, env, [...hints, ...(result?.solutions.map((s) => s.value) ?? [])], wholes)
+    if (!found) {
+      // So many fit that they cannot be listed: n = 1, 3, 5, … for q = −1. Then the solver's own word counts, if its answers hold.
+      if (!result) throw failure
+      if (result.solutions.every((s) => balance(eq, unknown, s.value, values, env)?.off === 0)) return result
+    }
+    if (!found?.length) throw new CalcError('NO_SOLUTION', undefined, { name: unknown })
+    if (result && result.solutions.length === found.length && result.solutions.every((s, i) => s.value === found[i])) return result
+    return checked(eq, unknown, found, texts, env, [{ key: 'numeric' }])
+  }
   const solve = (): FormulaResult => {
+    if (target.integer) return solveWhole()
     try {
       return solveFormula(equation, unknown, texts, target, env)
     } catch (e) {
@@ -145,19 +163,20 @@ export function solveFor(f: Formula, unknown: string, given: Record<string, stri
   try {
     result = solve()
     const off = result.solutions.map((s) => Math.abs(s.value - (special ?? NaN)) / half)
-    if (special !== null && off.every((d) => d < 1e-5) && (off.length > 1 || off[0] > 1e-12)) result = atLandmark(eq, unknown, special, texts, env)
+    if (special !== null && off.every((d) => d < 1e-5) && (off.length > 1 || off[0] > 1e-12)) result = checked(eq, unknown, [special], texts, env)
   } catch (e) {
     if (!(e instanceof CalcError)) throw e
+    if (e.code === 'DIV_ZERO' && noValueFits(probes)) throw new CalcError('NO_SOLUTION', undefined, { name: unknown })
     // A cosine of 1.0000000001 comes from lengths copied with ten digits, and can only mean 1.
     const x = special ?? (e.code === 'INV_TRIG_DOMAIN' ? landmark(eq, target, values, env, 1e-9) : null)
     if (x === null) throw e
-    result = atLandmark(eq, unknown, x, texts, env)
+    result = checked(eq, unknown, [x], texts, env)
   }
 
   const { min, max, open } = limits(target, env.angle)
   const dust = 1e-14 * Math.max(0, ...Object.values(values).map(Math.abs))
   // Beside a root at the limit itself, such as a side of 0, rounding leaves one just above it. Any other tiny answer is real.
-  const rootAtLimit = open && same(sides(eq, unknown, min, values, env), 1e-14)
+  const rootAtLimit = open && same(balance(eq, unknown, min, values, env), 1e-14)
   const fits = result.solutions.map((s) => (!open || (s.value > min + (rootAtLimit ? dust : 0) && s.value < max)) && !(target.nonzero && s.value === 0) && (f.possible?.({ ...values, [unknown]: s.value }, half) ?? true))
   if (fits.every(Boolean)) return { kind: 'solved', result }
   if (!fits.some(Boolean)) throw new CalcError('NO_SOLUTION', undefined, { name: unknown })

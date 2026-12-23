@@ -205,6 +205,83 @@ describe('a slip such as k = 10^11 does not hang the page', () => {
   })
 })
 
+describe('a whole number is found again from the result it gave', () => {
+  let seed = 20261
+  const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const int = (lo: number, hi: number) => lo + Math.floor(r() * (hi - lo + 1))
+  const pick = <T,>(...xs: T[]): T => xs[int(0, xs.length - 1)]
+  const dec = (lo: number, hi: number, d = 2) => Number((lo + r() * (hi - lo)).toFixed(d))
+  /** Written out here, apart from the app: multiply up in an order that neither overflows nor underflows early. */
+  const binomial = (n: number, k: number, p: number) => {
+    if (k < 0 || k > n) return 0
+    let out = 1, ps = k, qs = n - k
+    for (let i = 1; i <= Math.min(k, n - k); i++) { out *= (n - Math.min(k, n - k) + i) / i; while (out > 1 && (ps || qs)) { if (ps) { out *= p; ps-- } if (qs) { out *= 1 - p; qs-- } } }
+    while (ps--) out *= p
+    while (qs-- > 0) out *= 1 - p
+    return out
+  }
+  const choose = (n: number, k: number) => { if (k < 0 || k > n) return 0; let out = 1; for (let i = 1; i <= Math.min(k, n - k); i++) out = (out * (n - Math.min(k, n - k) + i)) / i; return out }
+  const typed = (x: number, digits: number) => { const t = String(Number(x.toPrecision(digits))); return t.replace(/e([+-]?\d+)$/, (_, e) => `*10^(${Number(e)})`) }
+  type V = Record<string, number>
+  const N = () => pick(int(1, 12), int(1, 60), int(60, 1000), int(1000, 4000))
+  const cases: Record<string, { unknowns: string[]; out: string; make: () => V; f: (v: V) => number }> = {
+    mean: { unknowns: ['n'], out: 'M', make: () => ({ n: N(), S: dec(1, 5000) }), f: (v) => v.S / v.n },
+    binomial: {
+      unknowns: ['k', 'n'], out: 'P', f: (v) => binomial(v.n, v.k, v.p),
+      make: () => {
+        const n = pick(int(1, 12), int(12, 120), int(120, 900)), p = pick(dec(0.05, 0.95), 0.99, 0.999, 0.01, 0.5, 0.7, 0.9)
+        // Around the likely values, where a student works, and sometimes anywhere.
+        const k = r() < 0.8 ? Math.round(n * p + (r() - 0.5) * 6 * Math.sqrt(n * p * (1 - p))) : int(0, n)
+        return { n, p, k: Math.min(n, Math.max(0, k)) }
+      },
+    },
+    combinations: { unknowns: ['k', 'n'], out: 'C', make: () => { const n = pick(int(1, 12), int(12, 200), int(200, 900), int(5000, 90000)); return { n, k: n > 900 ? int(1, 6) : int(0, n) } }, f: (v) => choose(v.n, v.k) },
+    'arithmetic-term': { unknowns: ['n'], out: 'a_n', make: () => ({ n: N(), a_1: dec(-50, 50), d: pick(dec(-9, 9), 0.01, -0.01) }), f: (v) => v.a_1 + (v.n - 1) * v.d },
+    'arithmetic-sum': { unknowns: ['n'], out: 'S_n', make: () => ({ n: N(), a_1: dec(-50, 50), d: dec(-9, 9) }), f: (v) => (v.n * (2 * v.a_1 + (v.n - 1) * v.d)) / 2 },
+    'binomial-mean': { unknowns: ['n'], out: 'μ', make: () => ({ n: N(), p: pick(dec(0.05, 0.95), 0.999, 0.001) }), f: (v) => v.n * v.p },
+    'sum-squares': { unknowns: ['n'], out: 'S', make: () => ({ n: N() }), f: (v) => (v.n * (v.n + 1) * (2 * v.n + 1)) / 6 },
+    'arithmetic-sum-ends': { unknowns: ['n'], out: 'S_n', make: () => ({ n: N(), a_1: dec(-50, 50), a_n: dec(-50, 50) }), f: (v) => (v.n * (v.a_1 + v.a_n)) / 2 },
+    'geometric-term': { unknowns: ['n'], out: 'a_n', make: () => ({ n: int(1, 90), a_1: dec(1, 50), q: pick(dec(1.1, 5), dec(0.1, 0.9), dec(-5, -1.1), 1.01) }), f: (v) => v.a_1 * v.q ** (v.n - 1) },
+    'geometric-sum': { unknowns: ['n'], out: 'S_n', make: () => ({ n: int(1, 60), a_1: dec(1, 50), q: pick(dec(1.1, 5), dec(0.1, 0.9), dec(-5, -1.1), 1.01) }), f: (v) => (v.a_1 * (v.q ** v.n - 1)) / (v.q - 1) },
+  }
+  const whole = FORMULAS.filter((f) => f.equation && f.vars.some((v) => v.integer))
+  it('covers every formula with a whole-number unknown', () => expect(whole.map((f) => f.id).sort()).toEqual(Object.keys(cases).sort()))
+  it.each(whole.map((f) => f.id))('%s', (id) => {
+    const f = byId(id)
+    const c = cases[id]
+    let checkedCount = 0
+    for (let i = 0; i < 60; i++) {
+      const v: V = c.make()
+      const result = c.f(v)
+      // Powers below about 10^-308 are 0 for the machine, so the form cannot work out such a P in the first place.
+      if (id === 'binomial' && (v.p ** v.k < 1e-290 || (1 - v.p) ** (v.n - v.k) < 1e-290)) continue
+      if (!Number.isFinite(result) || Math.abs(result) < 1e-290 || Math.abs(result) > 1e290) continue
+      for (const digits of [10, 8]) for (const u of c.unknowns) {
+        const shown = typed(result, digits)
+        // Copied digits that a neighbouring number gives too cannot lead back to one answer.
+        if ([-2, -1, 1, 2].some((s) => typed(c.f({ ...v, [u]: v[u] + s }), digits) === shown)) continue
+        const given = Object.fromEntries(f.vars.filter((w) => w.name !== u).map((w) => [w.name, w.name === c.out ? shown : String(v[w.name])]))
+        const got = solve(id, u, given)
+        expect(got, `${u} from ${JSON.stringify(given)}`).toBeInstanceOf(Array)
+        expect(got, `${u} from ${JSON.stringify(given)}`).toContain(v[u])
+        checkedCount++
+      }
+    }
+    expect(checkedCount).toBeGreaterThan(40)
+  }, 30000)
+  it.each([[200, 0.99, '0.090219702', 196], [400, 0.9, '0.06635047', 360], [120, 0.999, '0.886867188', 120], [1000, 0.7, '0.027521', 700], [200, 0.5, '7.4*10^(-19)', 0]] as const)('binomial n = %s, p = %s, P = %s', (n, p, P, k) => {
+    const got = solve('binomial', 'k', { n: String(n), p: String(p), P })
+    if (k) expect(got).toContain(k)
+    // Far smaller than the old fixed tolerance, which made 0, 1, 2 and 3 all "right".
+    else expect(got).not.toContain(0)
+  })
+  it('a probability of 0 does not mean that every k fits', () => expect(solve('binomial', 'k', { n: '400', p: '0.9', P: '0' })).not.toBe('any'))
+  it('0 = 0 for real still means that every value fits', () => {
+    expect(solve('arithmetic-term', 'n', { a_n: '0', a_1: '0', d: '0' })).toBe('any')
+    expect(solve('combinations', 'n', { C: '1', k: '0' })).toBe('any')
+  })
+})
+
 describe('displayed identities hold for random numbers', () => {
   const { sin, cos, tan, sqrt, log, abs, atan2, hypot, PI } = Math
   let seed = 11
