@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { SolverForm } from '@/components/formulas/SolverForm'
+import { Keypad } from '@/components/scientific/Keypad'
 import { answer, Outcome } from '@/components/scientific/Outcome'
 import { FORMULAS } from '@/data/bagrutFormulas'
 import { evaluateLine } from '@/engine/calc'
@@ -135,5 +136,25 @@ describe('a formula that every value fits', () => {
     const box = show('growth-decay', 'M_0', ['0', '1E-200', '60'])
     expect(box.querySelector('.text-xl')!.textContent).toMatch(/=0/)
     expect(screen.queryByText(/every/)).toBeNull()
+  })
+})
+
+describe('memory recalled in plain digits', () => {
+  it.each([
+    [8.1e-8, '', '0.000000081'], [-1.5e-7, '', '(-0.00000015)'], [1e21, '2*', '2*1000000000000000000000'], [8.1e-8, '3', '3(0.000000081)'], [8.1e-8, 'a', 'a(0.000000081)'],
+    [8.1e-8, 'Ans', 'Ans(0.000000081)'], [8.1e-8, '(1+1)', '(1+1)(0.000000081)'], [5, '2E', '2E5'], [9007199254740991, '', '9007199254740991'], [2 / 3, '', '0.6666666666666666'],
+  ])('%s after "%s"', (m, before, want) => {
+    act(() => useCalc.getState().setMemory(m))
+    render(<Keypad />)
+    act(() => useCalc.getState().setInput(before))
+    fireEvent.click(screen.getByRole('button', { name: 'Recall memory' }))
+    expect(useCalc.getState().input).toBe(want)
+  })
+  it.each([1.602e-19, 1 / 3e8, 6.02214076e23, Number.MAX_VALUE, 5e-324])('loses nothing of %s', (m) => {
+    act(() => useCalc.getState().setMemory(m))
+    render(<Keypad />)
+    fireEvent.click(screen.getByRole('button', { name: 'Recall memory' }))
+    const o = line(useCalc.getState().input).outcome
+    expect(o.kind === 'value' && o.value).toBe(m)
   })
 })

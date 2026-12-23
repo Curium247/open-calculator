@@ -69,7 +69,7 @@ describe('layout by screen', () => {
 })
 
 describe('keypad', () => {
-  it.each([[8.1e-8, '3*', '3*8.1E-8'], [5, '2', '2(5)'], [-4, '', '(-4)'], [1e21, '', '1E+21']])('recalls %s from memory as that number', (m, before, after) => {
+  it.each([[8.1e-8, '3*', '3*0.000000081'], [5, '2', '2(5)'], [-4, '', '(-4)'], [1e21, '', '1000000000000000000000']])('recalls %s from memory as that number', (m, before, after) => {
     render(<App />)
     act(() => useCalc.getState().setMemory(m)); set(before)
     press('Recall memory')
@@ -83,7 +83,7 @@ describe('keypad', () => {
   })
   it.each([
     ['3', 0, 5, '(5)3', 15], ['a', 1, 5, 'a(5)', 10], ['a', 0, 5, '(5)a', 10], ['Ans', 3, 5, 'Ans(5)', 35], ['π', 1, 2, 'π(2)', 2 * Math.PI], ['(1+1)', 5, 5, '(1+1)(5)', 10],
-    ['12', 1, 5, '1(5)2', 10], ['3!', 2, 5, '3!(5)', 30], ['4+', 2, 5, '4+5', 9], ['2^', 2, 5, '2^5', 32], ['2E', 2, 5, '2E5', 200000], ['2E', 2, -5, '2E-5', 0.00002], ['2E3', 2, 5, '2E53', 2e53], ['log_', 4, 2, 'log_2', null], ['3', 0, 8.1e-8, '(8.1E-8)3', 2.43e-7],
+    ['12', 1, 5, '1(5)2', 10], ['3!', 2, 5, '3!(5)', 30], ['4+', 2, 5, '4+5', 9], ['2^', 2, 5, '2^5', 32], ['2E', 2, 5, '2E5', 200000], ['2E', 2, -5, '2E-5', 0.00002], ['2E3', 2, 5, '2E53', 2e53], ['log_', 4, 2, 'log_2', null], ['3', 0, 8.1e-8, '(0.000000081)3', 2.43e-7],
   ])('recalls memory into %s at %i as a factor, never as part of a number or name', (src, caret, m, out, value) => {
     act(() => { useVars.getState().setVar('a', '2'); useCalc.getState().replaceAll({ input: '', memory: m, entries: [entry('7', 0)] }) })
     render(<App />)
