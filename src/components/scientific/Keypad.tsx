@@ -83,10 +83,17 @@ function Pad({ keys, cols, label, className = '' }: { keys: Key[]; cols: string;
   )
 }
 
-/** The parser takes "1E-7" as a power of ten but "1e-7" as e minus 7. After another digit, brackets keep the two numbers apart. */
+/**
+ * The parser takes "1E-7" as a power of ten but "1e-7" as e minus 7. Next to a digit, a letter or a closing bracket
+ * the number needs brackets of its own: 3 and 5 must not become 35, nor a and 5 a new name. After ×10 or _ it belongs to them.
+ */
 function recalled(m: number): string {
   const text = String(m).replace('e', 'E')
-  return m < 0 || /[\d.]$/.test(useCalc.getState().input.slice(0, selection.start)) ? `(${text})` : text
+  const { input } = useCalc.getState()
+  const before = input.slice(0, selection.start)
+  const after = input.slice(Math.max(selection.start, selection.end))
+  const part = /(?:^|[^\p{L}\d_.])(?:\d+\.?\d*|\.\d+)E[+-]?$/u.test(before) ? /^-?\d+$/.test(text) && !(m < 0 && /-$/.test(before)) : /_$/.test(before)
+  return (!part && m < 0) || (!part && /[\p{L}\d.∞)\]!%°']$/u.test(before)) || /^[\p{L}\d._∞]/u.test(after) ? `(${text})` : text
 }
 
 function MemoryRow() {

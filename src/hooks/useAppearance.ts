@@ -5,13 +5,14 @@ import { inkOn, legibleAccent, THEMES } from '@/themes'
 
 /** Mirrors appearance settings onto <html>, where the theme stylesheet picks them up. */
 export function useAppearance(): void {
-  const { lang, theme, accent, density, surface, uiScale, motion } = useSettings()
+  const { lang, theme, accent, density, surface, mathSize, uiScale, motion } = useSettings()
   useLayoutEffect(() => {
     const el = document.documentElement
     el.lang = lang
     el.dir = lang === 'he' ? 'rtl' : 'ltr'
     Object.assign(el.dataset, { theme, density, surface, motion })
     el.style.setProperty('--ui-scale', String(uiScale))
+    el.style.setProperty('--math', String(mathSize))
     const info = THEMES.find((t) => t.id === theme) ?? THEMES[0]
     if (accent) {
       const a = legibleAccent(accent, info.swatch[1], info.dark)
@@ -22,5 +23,5 @@ export function useAppearance(): void {
     const bg = getComputedStyle(el).getPropertyValue('--bg').trim()
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg)
     if (NATIVE) void native().then((n) => n.paintBars(info.dark, bg)).catch(() => {})
-  }, [lang, theme, accent, density, surface, uiScale, motion])
+  }, [lang, theme, accent, density, surface, mathSize, uiScale, motion])
 }

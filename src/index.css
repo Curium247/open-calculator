@@ -127,11 +127,14 @@
 /*
  * The calculator fits the box it is given. Keys take their height from the box and never from what is typed,
  * so they do not move under a finger, and the equation, its answer and the input line always keep a place.
+ * Only maths too tall for that place (--need, from useFit) takes height from the keys, down to 36px each.
  */
 .calc-box { container: calc / size; }
 .calc-stack { display: flex; flex-direction: column; flex-shrink: 0; max-height: 100cqh; }
+/* As tall as one line with its answer and buttons, so the keys below do not jump when those come and go. */
+.calc-stack > .screen { min-height: min(calc(17.5rem + 3.9rem * max(0, var(--math, 1) - 1)), calc(100cqh - 13rem)); }
 .pad {
-  --rows: 5; --g: var(--gap); --room: calc(100cqh - 18.5rem);
+  --rows: 5; --g: var(--gap); --left: calc(100cqh - var(--need, 0px) - 0.75rem); --room: min(var(--left), calc(100cqh - 18.5rem - 3.9rem * max(0, var(--math, 1) - 1)));
   --key-h: clamp(36px, calc((var(--room) - 2.125rem - var(--rows) * var(--g)) / var(--rows)), var(--key));
 }
 .pad-quick { --rows: 6; }
@@ -145,36 +148,76 @@
 }
 .screen-tools { grid-area: tools; }
 .screen-sheet { grid-area: sheet; display: flex; min-height: 0; flex-direction: column; border-bottom-color: transparent; }
-.screen-actions { grid-area: actions; flex-wrap: wrap; border-top: 1px solid var(--line); }
+.screen-actions { grid-area: actions; border-top: 1px solid var(--line); }
+.screen-actions > .scroll-inner { flex-wrap: wrap; }
 .screen-help { grid-area: help; border-top: 1px solid var(--line); }
-.screen-body { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: 0.5rem; padding: 1rem 1rem 0.75rem; font-size: calc(1.4rem * var(--math, 1)); }
+.screen:has(.screen-help) { grid-template-rows: auto minmax(clamp(6.5rem, var(--maths, 0px) + 3rem, 14rem), 1fr) auto auto; }
+.screen:has(.screen-help) .screen-body { gap: 0; padding-block: 0.375rem; }
+.screen-body { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: 0.5rem; padding: 1rem 1rem 0.75rem; font-size: calc(1.4rem * var(--math, 1) * var(--fit, 1)); }
 .screen-body > :first-child { flex: 0 1 auto; min-height: 2.25rem; margin-top: auto; }
-.screen-body > :last-child { flex: 0 1 auto; min-height: 2.25rem; margin-bottom: auto; overflow: hidden; }
+.screen-body > :last-child { flex: 0 1 auto; min-height: 2.25rem; margin-bottom: auto; }
+/* The answer's place is kept while it is empty, unless a message needs the room. */
+.screen:has(.screen-help) .screen-answer:has(> :empty) { min-height: 0; }
+.screen-body[data-snug] { gap: 0; padding-block: 0.25rem; }
+.screen-body[data-snug] > .screen-eq > .scroll-inner { padding-block: 0.25rem; }
+/* Side by side, for maths that is taller than it is wide. */
+.screen-body[data-inline] { flex-direction: row; column-gap: 0.5rem; }
+.screen-body[data-inline] > * { margin-block: 0; }
+.screen-body[data-inline] > .screen-eq { flex-shrink: 0; max-width: 100%; }
+.screen-body[data-inline] .katex { white-space: nowrap; }
+.screen-body[data-inline] > * > .scroll-inner { display: grid; align-content: safe center; }
+
+/* A box that scrolls. Where more is hidden the edge fades and carries an arrow: a cut answer must not look whole. */
+.scroll-frame { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; }
+.scroll-inner { --t: 0px; --b: 0px; --l: 0px; --rr: 0px; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: hidden; }
+[data-cut~='t'] > .scroll-inner { --t: 1rem; overflow-y: auto; }
+[data-cut~='b'] > .scroll-inner { --b: 1rem; overflow-y: auto; }
+[data-cut~='l'] > .scroll-inner { --l: 1.5rem; }
+[data-cut~='r'] > .scroll-inner { --rr: 1.5rem; }
+.scroll-frame:not([data-cut='']) > .scroll-inner {
+  -webkit-mask: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--rr)), transparent), linear-gradient(transparent, #000 var(--t), #000 calc(100% - var(--b)), transparent);
+  -webkit-mask-composite: source-in;
+  mask: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--rr)), transparent), linear-gradient(transparent, #000 var(--t), #000 calc(100% - var(--b)), transparent);
+  mask-composite: intersect;
+}
+.scroll-frame::before, .scroll-frame::after {
+  position: absolute; z-index: 1; display: none; width: 1.125rem; height: 1.125rem; place-items: center; border-radius: 50%; background: var(--accent); color: var(--on-accent);
+  font: 700 0.75rem/1 var(--font-sans); pointer-events: none;
+}
+.scroll-frame:is([data-cut~='l'], [data-cut~='t'])::before, .scroll-frame:is([data-cut~='r'], [data-cut~='b'])::after { display: grid; }
+[data-cut~='l']::before { content: '←'; left: 0; top: calc(50% - 0.5625rem); }
+[data-cut~='r']::after { content: '→'; right: 0; top: calc(50% - 0.5625rem); }
+[data-cut~='t']::before { content: '↑'; left: auto; right: 0; top: 0; }
+[data-cut~='b']::after { content: '↓'; right: 0; top: auto; bottom: 0; }
 
 @container calc (max-height: 39rem) {
-  .pad { --g: min(var(--gap), 0.375rem); --room: min(66cqh, calc(100cqh - 9.75rem)); }
+  .pad { --g: min(var(--gap), 0.375rem); --room: min(var(--left), 66cqh, calc(100cqh - 9.75rem - 3.2rem * max(0, var(--math, 1) - 1))); }
   .pad-side { --room: 100cqh; }
-  .screen { min-height: min(100cqh, 9rem); grid-template: 'tools actions' auto 'sheet sheet' minmax(6.375rem, 1fr) 'help help' auto / auto minmax(0, 1fr); }
+  .screen, .calc-stack > .screen { min-height: min(100cqh, 9rem); grid-template: 'tools actions' auto 'sheet sheet' minmax(6.375rem, 1fr) 'help help' auto / auto minmax(0, 1fr); }
+  .calc-stack:only-child { height: 100cqh; }
+  .calc-stack:only-child > .screen { flex-grow: 1; }
   .screen-tools { padding-block: 0.1875rem; }
-  .screen-actions { flex-wrap: nowrap; overflow-x: auto; padding-block: 0.1875rem; padding-inline-start: 0; border-top: 0; scrollbar-width: none; }
-  .screen-actions > * { flex-shrink: 0; }
-  .screen-body { gap: 0; padding: 0.125rem 1rem; font-size: calc(1.15rem * var(--math, 1)); }
-  .screen-body > :first-child { min-height: 1.75rem; padding-block: 0.0625rem; }
+  .screen-actions { border-top: 0; }
+  .screen-actions > .scroll-inner { flex-wrap: nowrap; padding-block: 0.1875rem; padding-inline-start: 0; scrollbar-width: none; }
+  .screen-actions > .scroll-inner > * { flex-shrink: 0; }
+  .screen-body, .screen:has(.screen-help) .screen-body { gap: 0; padding: 0.125rem 1rem; font-size: calc(1.15rem * var(--math, 1) * var(--fit, 1)); }
+  .screen-body > :first-child { min-height: 1.75rem; }
+  .screen-eq > .scroll-inner { padding-block: 0.0625rem; }
   .screen-body > :last-child { min-height: 1.625rem; }
-  .screen-answer { align-items: stretch; }
   .screen-answer:has(> :empty) { min-height: 0 !important; }
-  .screen-answer > .screen-scroll { padding-block: 0.125rem; }
-  .screen:has(.screen-help) { grid-template-rows: auto minmax(4.625rem, 1fr) auto; }
-  .solo .screen-body { font-size: calc(clamp(1.15rem, 5.5cqh, 1.6rem) * var(--math, 1)); }
-  .screen-scroll { overflow-y: auto; }
+  .screen-answer > .scroll-inner { padding-block: 0.125rem; }
+  .screen-help { padding: 0.25rem; }
+  .screen-answer p { font-size: 0.8125rem; line-height: 1.2; }
+  .screen:has(.screen-help) { grid-template-rows: auto minmax(clamp(4.625rem, var(--maths, 0px) + 2.25rem, 9rem), 1fr) auto; }
+  .solo .screen-body { font-size: calc(clamp(1.15rem, 5.5cqh, 1.6rem) * var(--math, 1) * var(--fit, 1)); }
   #calc-input { min-height: 2.125rem; }
 }
 /* Too short even for that: the six quick functions stay one tap away under f(x), and the keys scroll. */
 @container calc (max-height: 26rem) {
-  .pad { --g: min(var(--gap), 0.25rem); --room: min(62cqh, calc(100cqh - 9.75rem)); }
+  .pad { --g: min(var(--gap), 0.25rem); --room: min(var(--left), 62cqh, calc(100cqh - 9.75rem)); }
   .pad-side { --room: 100cqh; }
   .pad-quick { --rows: 5; }
-  .screen-wrap { min-height: min(9rem, 60cqh); }
+  .screen-wrap { min-height: max(min(9rem, 60cqh), min(var(--need, 0px), 66cqh)); }
   .pad-quick > .quick { display: none; }
   .pad:not(.pad-side) { flex-shrink: 1; min-height: 0; overflow-y: auto; }
 }
