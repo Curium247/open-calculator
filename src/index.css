@@ -166,9 +166,9 @@
 .screen-body[data-inline] .katex { white-space: nowrap; }
 .screen-body[data-inline] > * > .scroll-inner { display: grid; align-content: safe center; }
 
-/* A box that scrolls. Where more is hidden the edge fades and carries an arrow: a cut answer must not look whole. */
+/* A box that scrolls. Where more is hidden the edge fades and carries an arrow to press: a cut answer must not look whole. */
 .scroll-frame { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; }
-.scroll-inner { --t: 0px; --b: 0px; --l: 0px; --rr: 0px; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: hidden; }
+.scroll-inner { --t: 0px; --b: 0px; --l: 0px; --rr: 0px; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: hidden; scroll-padding-inline: 1.5rem; }
 [data-cut~='t'] > .scroll-inner { --t: 1rem; overflow-y: auto; }
 [data-cut~='b'] > .scroll-inner { --b: 1rem; overflow-y: auto; }
 [data-cut~='l'] > .scroll-inner { --l: 1.5rem; }
@@ -179,15 +179,33 @@
   mask: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--rr)), transparent), linear-gradient(transparent, #000 var(--t), #000 calc(100% - var(--b)), transparent);
   mask-composite: intersect;
 }
-.scroll-frame::before, .scroll-frame::after {
-  position: absolute; z-index: 1; display: none; width: 1.125rem; height: 1.125rem; place-items: center; border-radius: 50%; background: var(--accent); color: var(--on-accent);
-  font: 700 0.75rem/1 var(--font-sans); pointer-events: none;
+.scroll-arrow { position: absolute; z-index: 1; display: none; width: 1.5rem; height: min(2rem, 100%); place-items: center; cursor: pointer; }
+.scroll-arrow > i { display: grid; width: 1.125rem; height: 1.125rem; place-items: center; border-radius: 50%; background: var(--accent); color: var(--on-accent); font: 700 0.75rem/1 var(--font-sans); }
+[data-cut~='t'] > [data-side='t'], [data-cut~='b'] > [data-side='b'], [data-cut~='l'] > [data-side='l'], [data-cut~='r'] > [data-side='r'] { display: grid; }
+[data-side='l'], [data-side='r'] { top: 50%; translate: 0 -50%; }
+[data-side='l'] { left: 0; justify-items: start; }
+[data-side='r'] { right: 0; justify-items: end; }
+[data-side='t'] { right: var(--in, 0px); top: 0; justify-items: end; align-items: start; }
+[data-side='b'] { right: var(--in, 0px); bottom: 0; justify-items: end; align-items: end; }
+/* In a box one line high they stand side by side, so that none covers another. */
+[data-cut~='r'] { --in: 1.5rem; }
+[data-cut~='t'][data-cut~='b'] > [data-side='t'] { right: calc(var(--in, 0px) + 1.5rem); }
+
+.brief { display: none; }
+[data-brief] .words { display: none; }
+[data-brief] .brief { display: inline; }
+[data-brief] .copies { display: contents; }
+.scroll-inner[data-brief] { gap: 0.125rem; padding-inline-end: 0.25rem; }
+.scroll-inner[data-brief] .btn { flex: 0 1 auto; width: auto; min-width: 1.75rem; padding-inline: 0.3rem; }
+.screen:has([data-brief]) > .screen-tools { gap: 0.1875rem; padding-inline-end: 0; }
+.screen:has([data-brief]) > .screen-tools .rounded-full { padding-inline: 0.25rem; }
+.screen:has([data-brief]) > .screen-tools .btn-icon { width: 1.75rem; }
+/* On the narrowest displays the angle switch is tighter, and the M goes: the MR key says the same by not being greyed out. */
+@container calc (max-width: 21rem) and (max-height: 39rem) {
+  .screen-tools > [role='radiogroup'] button { padding-inline: 0.2rem; }
+  .screen:has([data-brief]) > .screen-tools > span.rounded-full { display: none; }
+  .screen-actions > .scroll-arrow { width: 1.125rem; }
 }
-.scroll-frame:is([data-cut~='l'], [data-cut~='t'])::before, .scroll-frame:is([data-cut~='r'], [data-cut~='b'])::after { display: grid; }
-[data-cut~='l']::before { content: '←'; left: 0; top: calc(50% - 0.5625rem); }
-[data-cut~='r']::after { content: '→'; right: 0; top: calc(50% - 0.5625rem); }
-[data-cut~='t']::before { content: '↑'; left: auto; right: 0; top: 0; }
-[data-cut~='b']::after { content: '↓'; right: 0; top: auto; bottom: 0; }
 
 @container calc (max-height: 39rem) {
   .pad { --g: min(var(--gap), 0.375rem); --room: min(66cqh, calc(100cqh - 9.75rem - 3.2rem * max(0, var(--math, 1) - 1))); }
@@ -228,11 +246,11 @@
   .calc-stack { height: auto; }
   .calc-stack > .screen {
     flex-grow: 0;
-    height: min(clamp(13.875rem + 9.9rem * max(0, var(--math, 1) - 1), 100cqh - 33rem, 17.5rem + 5.4rem * max(0, var(--math, 1) - 1)), 100cqh - 13rem);
+    height: min(clamp(13.875rem + 9.9rem * max(0, var(--math, 1) - 1), 100cqh - 38rem, 17.5rem + 5.4rem * max(0, var(--math, 1) - 1)), 100cqh - 13rem);
   }
   @container calc (min-height: 39.001rem) { .calc-stack > .pad { --room: calc(100cqh - 14.875rem - 9.9rem * max(0, var(--math, 1) - 1)); } }
   /* Its buttons share a row with the angle switch, which leaves the maths as much height as before. */
-  @container calc (39rem < height <= 50.5rem) {
+  @container calc (39rem < height <= 55.5rem) {
     .calc-stack > .screen { grid-template: 'tools actions' auto 'sheet sheet' minmax(8.5rem, 1fr) 'help help' auto / auto minmax(0, 1fr); }
     .calc-stack > .screen:has(.screen-help) { grid-template-rows: auto minmax(clamp(5.75rem, var(--maths, 0px) + 3rem, 14rem), 1fr) auto; }
     .calc-stack > .screen:has(.screen-help) .screen-body { padding-block: 0.125rem; }
