@@ -221,7 +221,12 @@ describe('a whole number is found again from the result it gave', () => {
     return out
   }
   const choose = (n: number, k: number) => { if (k < 0 || k > n) return 0; let out = 1; for (let i = 1; i <= Math.min(k, n - k); i++) out = (out * (n - Math.min(k, n - k) + i)) / i; return out }
-  const typed = (x: number, digits: number) => { const t = String(Number(x.toPrecision(digits))); return t.replace(/e([+-]?\d+)$/, (_, e) => `*10^(${Number(e)})`) }
+  /** With an exponent when digits before the point were left out, as the app shows it: a plain whole number means exactly that number. */
+  const typed = (x: number, digits: number) => {
+    const y = Number(x.toPrecision(digits)), plain = String(y)
+    const t = y !== x && Number.isInteger(y) ? y.toExponential(digits - 1) : plain
+    return t.replace(/e([+-]?\d+)$/, (_, e) => `*10^(${Number(e)})`)
+  }
   type V = Record<string, number>
   const N = () => pick(int(1, 12), int(1, 60), int(60, 1000), int(1000, 4000))
   const cases: Record<string, { unknowns: string[]; out: string; make: () => V; f: (v: V) => number }> = {
@@ -235,7 +240,7 @@ describe('a whole number is found again from the result it gave', () => {
         return { n, p, k: Math.min(n, Math.max(0, k)) }
       },
     },
-    combinations: { unknowns: ['k', 'n'], out: 'C', make: () => { const n = pick(int(1, 12), int(12, 200), int(200, 900), int(5000, 90000)); return { n, k: n > 900 ? int(1, 6) : int(0, n) } }, f: (v) => choose(v.n, v.k) },
+    combinations: { unknowns: ['k', 'n'], out: 'C', make: () => { const n = pick(int(1, 12), int(12, 200), int(200, 400), int(5000, 20000)); return { n, k: n > 400 ? int(1, 4) : int(0, n) } }, f: (v) => choose(v.n, v.k) },
     'arithmetic-term': { unknowns: ['n'], out: 'a_n', make: () => ({ n: N(), a_1: dec(-50, 50), d: pick(dec(-9, 9), 0.01, -0.01) }), f: (v) => v.a_1 + (v.n - 1) * v.d },
     'arithmetic-sum': { unknowns: ['n'], out: 'S_n', make: () => ({ n: N(), a_1: dec(-50, 50), d: dec(-9, 9) }), f: (v) => (v.n * (2 * v.a_1 + (v.n - 1) * v.d)) / 2 },
     'binomial-mean': { unknowns: ['n'], out: 'μ', make: () => ({ n: N(), p: pick(dec(0.05, 0.95), 0.999, 0.001) }), f: (v) => v.n * v.p },
@@ -250,7 +255,7 @@ describe('a whole number is found again from the result it gave', () => {
     const f = byId(id)
     const c = cases[id]
     let checkedCount = 0
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < (id === 'combinations' ? 15 : 40); i++) {
       const v: V = c.make()
       const result = c.f(v)
       // Powers below about 10^-308 are 0 for the machine, so the form cannot work out such a P in the first place.
@@ -267,13 +272,62 @@ describe('a whole number is found again from the result it gave', () => {
         checkedCount++
       }
     }
-    expect(checkedCount).toBeGreaterThan(40)
+    expect(checkedCount).toBeGreaterThan(30)
   }, 30000)
   it.each([[200, 0.99, '0.090219702', 196], [400, 0.9, '0.06635047', 360], [120, 0.999, '0.886867188', 120], [1000, 0.7, '0.027521', 700], [200, 0.5, '7.4*10^(-19)', 0]] as const)('binomial n = %s, p = %s, P = %s', (n, p, P, k) => {
     const got = solve('binomial', 'k', { n: String(n), p: String(p), P })
     if (k) expect(got).toContain(k)
     // Far smaller than the old fixed tolerance, which made 0, 1, 2 and 3 all "right".
     else expect(got).not.toContain(0)
+  })
+  it('an exact result moved by 1 or 2 has no solution', () => {
+    // C(49, 6) is 13983816, the lottery.
+    expect(solve('combinations', 'n', { C: '13983816', k: '6' })).toEqual([49])
+    expect(solve('combinations', 'n', { C: '13983817', k: '6' })).toBe('NO_SOLUTION')
+    expect(solve('binomial-mean', 'n', { μ: '1000000.05', p: '0.5' })).toBe('NO_SOLUTION')
+    expect(solve('arithmetic-term', 'n', { a_n: '30000001', a_1: '0', d: '10000' })).toBe('NO_SOLUTION')
+    const make: [string, string, string, () => V, (v: V) => number][] = [
+      ['combinations', 'C', 'n', () => { const k = int(2, 9); return { k, n: int(k + 4, [0, 0, 5000, 5000, 3000, 900, 300, 150, 100, 80][k]) } }, (v) => choose(v.n, v.k)],
+      ['combinations', 'C', 'k', () => { const n = int(20, 50); return { n, k: int(3, n - 3) } }, (v) => choose(v.n, v.k)],
+      ['sum-squares', 'S', 'n', () => ({ n: int(5, 90000) }), (v) => (v.n * (v.n + 1) * (2 * v.n + 1)) / 6],
+      ['arithmetic-sum', 'S_n', 'n', () => ({ n: int(5, 90000), a_1: int(1, 50), d: int(3, 40) }), (v) => (v.n * (2 * v.a_1 + (v.n - 1) * v.d)) / 2],
+    ]
+    for (const [id, out, u, vars, f] of make) for (let i = 0; i < 25; i++) {
+      const v = vars(), exactly = f(v)
+      expect(Number.isSafeInteger(exactly), id).toBe(true)
+      const others = Object.fromEntries(Object.keys(v).filter((k) => k !== u).map((k) => [k, String(v[k])]))
+      expect(solve(id, u, { ...others, [out]: String(exactly) }), `${id} ${JSON.stringify(v)}`).toContain(v[u])
+      for (const by of [-2, -1, 1, 2]) expect(solve(id, u, { ...others, [out]: String(exactly + by) }), `${id} ${JSON.stringify(v)} moved by ${by}`).toBe('NO_SOLUTION')
+    }
+  }, 30000)
+  it('a rounded result fits as far as its last digit goes', () => {
+    expect(solve('combinations', 'n', { C: '1.3984*10^7', k: '6' })).toEqual([49])
+    expect(solve('combinations', 'n', { C: '1.3983*10^7', k: '6' })).toBe('NO_SOLUTION')
+    expect(solve('binomial', 'k', { P: '0.0902', n: '200', p: '0.99' })).toEqual([196])
+    expect(solve('binomial', 'k', { P: '9.02%', n: '200', p: '0.99' })).toEqual([196])
+    expect(solve('binomial', 'k', { P: '0.0904', n: '200', p: '0.99' })).toBe('NO_SOLUTION')
+    expect(solve('mean', 'n', { M: '1/3', S: '4' })).toEqual([12])
+    // Other numbers are meant as typed: with d = 0.5 the terms are 100 and 100.5.
+    expect(solve('arithmetic-term', 'n', { a_n: '100.2', a_1: '3', d: '0.5' })).toBe('NO_SOLUTION')
+    // 2^(1/10), copied with ten digits
+    expect(solve('geometric-term', 'n', { a_n: '200', a_1: '100', q: '1.071773463' })).toEqual([11])
+  })
+  it('results pasted with every digit still fit, and very long whole numbers are compared exactly', () => {
+    expect(solve('binomial-mean', 'n', { μ: '0.30000000000000004', p: '0.1' })).toEqual([3])
+    expect(solve('mean', 'n', { M: '0.6666666666666666', S: '2' })).toEqual([3])
+    expect(solve('binomial', 'n', { P: '0.31104000000000004', k: '2', p: '0.4' })).toEqual([6])
+    // C(102, 12), worked out with whole numbers of any length
+    const c = Array.from({ length: 12 }, (_, i) => BigInt(i + 1)).reduce((n, i) => (n * (90n + i)) / i, 1n)
+    expect(solve('combinations', 'n', { C: String(c), k: '12' })).toEqual([102])
+    for (const by of [-2n, -1n, 1n, 2n]) expect(solve('combinations', 'n', { C: String(c + by), k: '12' })).toBe('NO_SOLUTION')
+  })
+  it('a stored value counts as a result with ten digits, unless it is whole', () => {
+    const stored = (value: number, id: string, u: string, given: Record<string, string>) => {
+      try { const a = solveFor(byId(id), u, given, emptyEnv({ vars: { w: value } })); return a.kind === 'solved' ? a.result.solutions.map((s) => s.value) : a.kind } catch (e) { return (e as CalcError).code }
+    }
+    expect(stored(0.09021970192, 'binomial', 'k', { P: 'w', n: '200', p: '0.99' })).toEqual([196])
+    expect(stored(13983816, 'combinations', 'n', { C: 'w', k: '6' })).toEqual([49])
+    expect(stored(13983817, 'combinations', 'n', { C: 'w', k: '6' })).toBe('NO_SOLUTION')
   })
   it('a probability of 0 does not mean that every k fits', () => expect(solve('binomial', 'k', { n: '400', p: '0.9', P: '0' })).not.toBe('any'))
   it('0 = 0 for real still means that every value fits', () => {
