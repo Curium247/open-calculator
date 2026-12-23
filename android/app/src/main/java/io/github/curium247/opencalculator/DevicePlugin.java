@@ -81,12 +81,14 @@ public class DevicePlugin extends Plugin {
                 started = true;
                 byte[] buffer = new byte[16384];
                 for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
-                call.resolve(new JSObject().put("saved", true));
             } catch (Exception e) {
                 // Half a file is worse than none: it looks saved.
                 if (started) discard(target);
                 call.reject("Could not save the file", e);
+                return;
             }
+            // Only now is the file closed, and a full disk or a cloud folder may refuse it as late as that.
+            call.resolve(new JSObject().put("saved", true));
         });
     }
 

@@ -88,6 +88,11 @@ jobs:
               for t in xml.parse(f).getroot().iter('testcase'):
                   result = 'FAILED' if t.find('failure') is not None or t.find('error') is not None else 'skipped' if t.find('skipped') is not None else 'passed'
                   print(f"{result:8}{t.get('name')} ({t.get('time')} s)")
+                  for why in t.findall('failure') + t.findall('error'):
+                      lines = (why.text or why.get('message') or 'no message').strip().splitlines()
+                      # The message, which can be several lines, and where in our own tests it came from.
+                      ours = [l for l in lines[12:] if 'opencalculator' in l]
+                      print('\n'.join('          ' + l.rstrip()[:400] for l in lines[:12] + ours[:5]))
                   if result != 'skipped': ran.add(t.get('name'))
                   bad += result == 'FAILED'
           print(f'{len(ran & want)} of {len(want)} tests ran, {bad} failed')
