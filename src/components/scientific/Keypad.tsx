@@ -5,7 +5,7 @@ import { useT, type Dict } from '@/i18n'
 import { tick } from '@/lib/sound'
 import { selection, useCalc, useLiveResult, valueOf } from '@/store/calculator'
 import { useSettings } from '@/store/settings'
-import { useVars } from '@/store/variables'
+import { numText, useVars } from '@/store/variables'
 import { Segmented } from '../common/Segmented'
 import { Tex } from '../common/Tex'
 
@@ -84,11 +84,11 @@ function Pad({ keys, cols, label, className = '' }: { keys: Key[]; cols: string;
 }
 
 /**
- * The parser takes "1E-7" as a power of ten but "1e-7" as e minus 7. Next to a digit, a letter or a closing bracket
+ * In plain digits, and all 17 of them, so that the very same number comes back. Next to a digit, a letter or a closing bracket
  * the number needs brackets of its own: 3 and 5 must not become 35, nor a and 5 a new name. After ×10 or _ it belongs to them.
  */
 function recalled(m: number): string {
-  const text = String(m).replace('e', 'E')
+  const text = numText(m, 17)
   const { input } = useCalc.getState()
   const before = input.slice(0, selection.start)
   const after = input.slice(Math.max(selection.start, selection.end))
