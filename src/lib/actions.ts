@@ -155,13 +155,13 @@ export function openLink(link: string): void {
 export function openSharedGraph(link: string): boolean {
   const d = decodeGraph(link.slice(Math.max(0, link.indexOf('#'))).trim())
   if (!d) return false
+  const g = useGraph.getState()
+  // One undo brings back the graph that was here, and the variables the link is about to change.
+  g.checkpoint({ vars: true })
   const vars = useVars.getState()
   // Shared values join the visitor's own variables instead of wiping them.
   for (const v of d.vars) { vars.setVar(v.name, v.expr); vars.setSlider(v.name, v.slider) }
   useSettings.getState().set({ angle: d.angle, mode: 'graphing', onboarded: true })
-  const g = useGraph.getState()
-  // One undo brings back the graph that was here.
-  g.checkpoint()
   useGraph.setState({ items: cleanItems(d.items), selected: null })
   g.setStats({ mode: 'off' })
   const bounds = cleanBounds(d.bounds)
