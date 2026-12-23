@@ -104,8 +104,8 @@ describe('interval answers as plain text', () => {
 
 describe('no solution after a search', () => {
   it.each([
-    ['e^x=-1', 'DEG', 'en', 'No solution', 'Searched between -100 and 100'], ['sin(x)=2', 'RAD', 'en', 'No solution', 'Searched between 0 and 6.283185307'],
-    ['e^x=-1', 'DEG', 'he', 'אין פתרון', 'החיפוש נערך בין -100 ל־100'],
+    ['e^x=-1', 'DEG', 'en', 'No solution', 'Searched between −100 and 100'], ['sin(x)=2', 'RAD', 'en', 'No solution', 'Searched between 0 and 6.283185307'],
+    ['e^x=-1', 'DEG', 'he', 'אין פתרון', 'החיפוש נערך בין −100 ל־100'],
   ] as const)('says where: %s, %s, %s', (src, angle, lang, none, where) => {
     useSettings.getState().set({ lang })
     render(<Outcome line={line(src, angle)} />)
