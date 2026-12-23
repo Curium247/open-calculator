@@ -9,15 +9,21 @@ const saved = (k: string) => JSON.parse(localStorage.getItem(k)!).state
 const announce = (e: string) => window.dispatchEvent(new StorageEvent('storage', { key: e, newValue: localStorage.getItem(e) }))
 let quota = Infinity
 let writes: string[] = []
-const real = Storage.prototype.setItem
+const real = Storage.prototype.setItem, realGet = Storage.prototype.getItem
+/** When set, what a tab reads: storage as it was a moment ago, before the other tab's save arrived. */
+let stale: Record<string, string> | null = null
 
 /** A copy of the app's state on the shared storage: what a second tab, or a restart, is. */
 async function tab() {
   vi.resetModules()
+  const flushes: EventListener[] = [], add = window.addEventListener.bind(window)
+  const spy = vi.spyOn(window, 'addEventListener').mockImplementation((type: string, f: unknown) => { add(type, f as EventListener); if (type === 'pagehide') flushes.push(f as EventListener) })
   const calc = await import('@/store/calculator'), graph = await import('@/store/graph'), vars = await import('@/store/variables'), work = await import('@/store/workspaces'), settings = await import('@/store/settings'), formulas = await import('@/store/formulas'), ui = await import('@/store/ui')
   const { loadSharedGraph } = await import('@/lib/actions')
   loadSharedGraph()
+  spy.mockRestore()
   return {
+    flush: () => flushes.forEach((f) => f(new Event('pagehide'))),
     calc: calc.useCalc.getState, graph: graph.useGraph.getState, vars: vars.useVars.getState, work: work.useWorkspaces.getState, settings: settings.useSettings.getState, formulas: formulas.useFormulas.getState, ui: ui.useUi.getState,
     answers: () => { const { entries } = calc.useCalc.getState(); const r = calc.evaluateHistory(entries, vars.currentEnv().env); return entries.map((e) => { const o = r.get(e.id)!.outcome; return o.kind === 'value' ? o.value : o.kind }) },
     animate: vars.animateSliders,
@@ -31,6 +37,8 @@ beforeEach(() => {
   localStorage.clear()
   quota = Infinity
   writes = []
+  stale = null
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, k: string) { return stale ? stale[k] ?? null : realGet.call(this, k) })
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
     const others = Object.keys(localStorage).filter((x) => x !== k).reduce((n, x) => n + localStorage.getItem(x)!.length, 0)
     if (others + v.length > quota) throw new DOMException('full', 'QuotaExceededError')
@@ -92,6 +100,13 @@ describe('two tabs', () => {
     a.graph().remove(x); a.graph().remove(y); b.graph().update(y, { src: 'y = 3x' })
     await tick(3 * SAVED)
     expect([a.equations(), b.equations()]).toEqual([['y = 3x'], ['y = 3x']])
+  })
+  it('let go of a variable the other one deletes while its slider plays here', async () => {
+    const a = await tab(); a.vars().setVar('a', '0', { min: -5, max: 5, step: 0.1 }); a.vars().setVar('b', '1', { min: -5, max: 5, step: 0.1 }); await tick(SAVED)
+    const b = await tab(); b.vars().togglePlay('a')
+    const playing = setInterval(() => b.animate(1 / 60), 16)
+    try { await tick(900); a.vars().remove('a'); await tick(1500) } finally { clearInterval(playing) }
+    expect([a.names(), b.names(), b.vars().playing]).toEqual([['b'], ['b'], []])
   })
   it('do not carry undo from one workspace into another', async () => {
     const a = await tab(); a.work().create('Two', false); a.graph().add('y = 7'); open(a, ''); await tick(SAVED)
@@ -157,6 +172,45 @@ describe('two tabs', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: null }))
     a.graph().add('y = x'); await tick(SAVED)
     expect([a.equations(), a.lines()]).toEqual([['y = x'], ['1+1']])
+  })
+})
+
+describe('two tabs that save in the same instant', () => {
+  type Tab = Awaited<ReturnType<typeof tab>>
+  /** Both save, the second without having seen the first. */
+  const together = (first: Tab, second: Tab) => {
+    const before = { ...localStorage } as Record<string, string>
+    first.flush(); stale = before; second.flush(); stale = null
+  }
+  const main = (t: Tab) => { const w = t.work().list.find((x) => !x.name)!; return w.id === t.work().current ? t.lines() : w.data.calc.entries.map((e) => e.src) }
+  /** Main holds 1 and 2, y = 1 and a = 1. Another workspace is called Two. */
+  async function start() {
+    const z = await tab(); z.line('1'); z.line('2'); z.graph().add('y = 1'); z.vars().setVar('a', '1'); z.work().create('Two', false); z.line('22'); open(z, ''); z.flush(); await tick(150)
+    return [await tab(), await tab()]
+  }
+  for (const what of ['makes a workspace', 'opens Two']) for (const first of ['the switch', 'the line'])
+    it(`keep a line when the other ${what}; written first: ${first}`, async () => {
+      const [a, b] = await start()
+      b.line('3'); if (what === 'opens Two') open(a, 'Two'); else a.work().create('New', false)
+      a.line('44')
+      if (first === 'the switch') together(a, b); else together(b, a)
+      await tick(3 * SAVED)
+      const again = await tab()
+      for (const t of [a, b, again]) expect(main(t)).toEqual(['1', '2', '3'])
+      for (const t of [a, b, again]) expect(t.lines()).toEqual(what === 'opens Two' ? ['22', '44'] : ['44'])
+    })
+  it('keep a deletion, a drawing and a value when the other opens Two', async () => {
+    const [a, b] = await start()
+    b.calc().removeEntry(b.calc().entries[0].id); b.graph().add('y = 2'); b.vars().setVar('a', '5'); open(a, 'Two')
+    together(a, b); await tick(3 * SAVED)
+    const n = await tab(); open(n, '')
+    expect([n.lines(), n.equations(), n.vars().defs.map((d) => d.expr)]).toEqual([['2'], ['y = 1', 'y = 2'], ['5']])
+  })
+  it('keep a line when the switch had already deleted another', async () => {
+    const [a, b] = await start()
+    a.calc().removeEntry(a.calc().entries[0].id); open(a, 'Two'); b.line('3')
+    together(a, b); await tick(3 * SAVED)
+    for (const t of [a, b, await tab()]) expect(main(t)).toEqual(['2', '3'])
   })
 })
 

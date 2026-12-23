@@ -9,9 +9,10 @@ import type { Snapshot, Workspace } from './workspaces'
 
 /**
  * What one key in local storage holds. `of` is the workspace that calculator, variables and graph belong to.
- * `revs` names this save and the ones it was built on, newest first.
+ * `revs` names this save and the ones it was built on, newest first. `from` names, for the list of workspaces,
+ * the calculator, variables and graph saves that its copies were made after.
  */
-export interface Saved { state: Obj; of?: string; revs?: string[] }
+export interface Saved { state: Obj; of?: string; revs?: string[]; from?: Obj }
 export type SavedAll = Record<string, Saved | null>
 
 type Space = Omit<Workspace, 'data'> & { data: Partial<Snapshot> }
@@ -57,7 +58,10 @@ const keyed = (x: unknown): x is Obj[] => Array.isArray(x) && x.every((i) => key
 /** Half of one tab's and half of the other's would make no sense here. */
 const WHOLE = new Set(['view', 'slider', 'between', 'stats', 'ansValue', 'units'])
 
-/** Where both changed the very same thing, `mine` wins; a change wins over a removal. */
+/** As it was, or a slider that only moved, perhaps by itself. */
+const idle = (x: Obj, old?: Obj) => same(x, old) || (!!x.slider && same({ ...x, expr: 0 }, { ...old, expr: 0 }))
+
+/** Where both changed the very same thing, `mine` wins; a change wins over a removal, unless it is just a slider moving. */
 export function merge(base: unknown, mine: unknown, theirs: unknown): unknown {
   if (same(mine, base)) return theirs
   if (same(theirs, base) || same(mine, theirs)) return mine
@@ -66,8 +70,8 @@ export function merge(base: unknown, mine: unknown, theirs: unknown): unknown {
     const other = new Map(theirs.map((x) => [keyOf(x), x]))
     const here = new Set(mine.map(keyOf))
     return [
-      ...mine.flatMap((x) => { const k = keyOf(x); const o = other.get(k); return o ? [merge(old.get(k), x, o)] : same(x, old.get(k)) ? [] : [x] }),
-      ...theirs.filter((x) => { const k = keyOf(x); return !here.has(k) && !same(x, old.get(k)) }),
+      ...mine.flatMap((x) => { const k = keyOf(x); const o = other.get(k); return o ? [merge(old.get(k), x, o)] : idle(x, old.get(k)) ? [] : [x] }),
+      ...theirs.filter((x) => { const k = keyOf(x); return !here.has(k) && !idle(x, old.get(k)) }),
     ]
   }
   if (isObj(mine) && isObj(theirs)) {
