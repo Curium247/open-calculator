@@ -44,36 +44,53 @@ export function trace(c: Curve, v: Viewport, angle: AngleMode, fast = false): Sh
   const { x0, x1, y0, y1 } = bounds(v)
   const out: Shape = { lines: [], segments: [], dashed: [], points: [] }
   const turn = angle === 'DEG' ? 360 : angle === 'GRAD' ? 400 : 2 * Math.PI
-  const leap = Math.max(x1 - x0, y1 - y0) * 4
+  const frame = { x0, x1, y0, y1, ux: v.ux, uy: v.uy }
+  const gap = fast ? 10 : 5
+  // Half the points at twice the distance: a path that runs out ends in about the same place either way.
+  const budget = fast ? 20_000 : 40_000
   switch (c.kind) {
     case 'function': {
       const onX = c.axis === 'x'
       const px = onX ? v.w : v.h
-      const lines = sampleFunction(c.f, onX ? x0 : y0, onX ? x1 : y1, Math.max(50, Math.round(px * (fast ? 0.75 : 1.5))), (onX ? v.uy : v.ux) * 24)
+      const lines = sampleFunction(c.f, onX ? x0 : y0, onX ? x1 : y1, Math.max(50, Math.round(px * (fast ? 0.75 : 1.5))), (onX ? v.uy : v.ux) * 3)
       out.lines = onX ? lines : lines.map((l) => { const s = l.slice(); for (let i = 0; i < s.length; i += 2) { s[i] = l[i + 1]; s[i + 1] = l[i] } return s })
       break
     }
     case 'polar': {
       const turns = polarTurns(c.f, turn)
       const k = (2 * Math.PI) / turn
-      out.lines = samplePath((t) => { const r = c.f(t); return [r * Math.cos(t * k), r * Math.sin(t * k)] }, 0, turn * turns, (fast ? 480 : 960) * turns, leap)
+      out.lines = samplePath((t) => { const r = c.f(t); return [r * Math.cos(t * k), r * Math.sin(t * k)] }, 0, turn * turns, (fast ? 480 : 960) * turns, frame, gap, budget)
       break
     }
     case 'parametric': {
       const at = (t: number): [number, number] => [c.x(t), c.y(t)]
       const reach = Math.max(2 * turn, 4 * Math.PI)
-      out.lines = samplePath(at, -reach, reach, fast ? 1600 : 4800, leap)
       // Lines and parabolas keep going, so follow them out until they leave the view.
       const far = Math.max(Math.abs(x0), Math.abs(x1), Math.abs(y0), Math.abs(y1)) * 1.5
-      if (far > reach) { out.lines.push(...samplePath(at, reach, far, 1200, leap), ...samplePath(at, -far, -reach, 1200, leap)) }
+      const inside = ([x, y]: [number, number]) => x >= x0 && x <= x1 && y >= y0 && y <= y1
+      const end = (s: number) => {
+        let t = Math.max(reach, far)
+        // Doubling the parameter takes a line twice as far; a closed curve just goes round again.
+        const size = (k: number) => Math.hypot(...at(s * t * k))
+        for (let i = 0; i < 20 && inside(at(s * t)) && size(2) > 1.5 * size(1) && size(4) > 1.5 * size(2); i++) t *= 2
+        return s * t
+      }
+      const [a, b] = [end(-1), end(1)]
+      out.lines = samplePath(at, -reach, reach, fast ? 1600 : 4800, frame, gap, budget)
+      if (b > reach) out.lines.push(...samplePath(at, reach, b, 1200, frame, gap, budget, false))
+      if (a < -reach) out.lines.push(...samplePath(at, -reach, a, 1200, frame, gap, budget, false))
       break
     }
     case 'points': out.points = c.points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)); break
     case 'implicit': out.segments = [level(c.F, v, fast)]; out.dashed = [false]; break
-    case 'region': out.segments = c.edges.map((e) => level(e.F, v, fast)); out.dashed = c.edges.map((e) => e.strict); break
+    case 'region': out.segments = c.edges.map((e, i) => within(level(e.F, v, fast), c.edges.filter((_, k) => k !== i))); out.dashed = c.edges.map((e) => e.strict); break
   }
   return out
 }
+
+/** In 0 < y < x the line y = x only borders the region where y > 0, so the rest of it is not drawn. */
+const within = (s: Segments, others: { F: (x: number, y: number) => number }[]): Segments =>
+  others.length ? s.filter((_, i) => { const k = i - (i % 4); const [x, y] = [(s[k] + s[k + 2]) / 2, (s[k + 1] + s[k + 3]) / 2]; return others.every(({ F }) => F(x, y) <= 0) }) : s
 
 const level = (F: (x: number, y: number) => number, v: Viewport, fast: boolean): Segments => {
   const { x0, x1, y0, y1 } = bounds(v)
@@ -182,14 +199,21 @@ export function drawScene(g: Painter, s: Scene, shapes: Shape[]): void {
   }
 }
 
+/** Multiples of `step` in view. Counted rather than stepped to: past 2⁵³, k++ no longer moves. */
+function steps(from: number, to: number, step: number): number[] {
+  const first = Math.ceil(from / step)
+  const count = Math.floor(to / step) - first + 1
+  return count > 0 && count < 5000 && Number.isSafeInteger(first) ? Array.from({ length: count }, (_, i) => first + i) : []
+}
+
 function grid(g: Painter, v: Viewport, sx: number, sy: number, color: string): void {
   const { x0, x1, y0, y1 } = bounds(v)
   g.strokeStyle = color
   g.lineWidth = 1
   g.beginPath()
   // Half-pixel offsets keep hairlines crisp.
-  for (let k = Math.ceil(x0 / sx); k * sx <= x1; k++) { const px = Math.round(toScreen(v, k * sx, 0)[0]) + 0.5; g.moveTo(px, 0); g.lineTo(px, v.h) }
-  for (let k = Math.ceil(y0 / sy); k * sy <= y1; k++) { const py = Math.round(toScreen(v, 0, k * sy)[1]) + 0.5; g.moveTo(0, py); g.lineTo(v.w, py) }
+  for (const k of steps(x0, x1, sx)) { const px = Math.round(toScreen(v, k * sx, 0)[0]) + 0.5; g.moveTo(px, 0); g.lineTo(px, v.h) }
+  for (const k of steps(y0, y1, sy)) { const py = Math.round(toScreen(v, 0, k * sy)[1]) + 0.5; g.moveTo(0, py); g.lineTo(v.w, py) }
   g.stroke()
 }
 
@@ -209,6 +233,8 @@ function axes(g: Painter, v: Viewport, color: string): void {
 }
 
 function halo(g: Painter, text: string, x: number, y: number, color: string, paper: string): void {
+  // A canvas takes its direction from the page; in Hebrew that would put the minus after the number.
+  g.direction = 'ltr'
   g.strokeStyle = paper
   g.lineWidth = 4
   g.globalAlpha = 0.9
@@ -226,7 +252,7 @@ function labels(g: Painter, s: Scene, tx: ReturnType<typeof decimalTicks>, ty: R
   // Numbers follow the axes, and stick to the edge once an axis scrolls out of view.
   const ly = Math.min(Math.max(oy + 6, 4), v.h - 18)
   g.textBaseline = 'top'
-  for (let k = Math.ceil(b.x0 / tx.major); k * tx.major <= b.x1; k++) {
+  for (const k of steps(b.x0, b.x1, tx.major)) {
     const [px] = toScreen(v, k * tx.major, 0)
     if (k && px > 14 && px < v.w - 16) halo(g, tx.label(k * tx.major), px, ly, p.muted, p.paper)
   }
@@ -234,7 +260,7 @@ function labels(g: Painter, s: Scene, tx: ReturnType<typeof decimalTicks>, ty: R
   const lx = Math.min(Math.max(ox - 7, 6), v.w - 7)
   g.textAlign = left && ox < 13 ? 'left' : 'right'
   g.textBaseline = 'middle'
-  for (let k = Math.ceil(b.y0 / ty.major); k * ty.major <= b.y1; k++) {
+  for (const k of steps(b.y0, b.y1, ty.major)) {
     const [, py] = toScreen(v, 0, k * ty.major)
     if (k && py > 12 && py < v.h - 10) halo(g, ty.label(k * ty.major), lx, py, p.muted, p.paper)
   }
@@ -242,8 +268,21 @@ function labels(g: Painter, s: Scene, tx: ReturnType<typeof decimalTicks>, ty: R
 }
 
 const straight = (g: Painter, v: Viewport, m: number, b: number, x0: number, x1: number): void => {
-  g.moveTo(...toScreen(v, x0, m * x0 + b))
-  g.lineTo(...toScreen(v, x1, m * x1 + b))
+  // A steep line is cut at the top and bottom too, since a canvas garbles huge coordinates.
+  const { y0, y1 } = bounds(v)
+  const h = y1 - y0
+  const beyond = (y: number) => (y < y0 - h ? -1 : y > y1 + h ? 1 : 0)
+  const end = (x: number): [number, number] => {
+    const y = m * x + b
+    const side = beyond(y)
+    const lim = side < 0 ? y0 - h : y1 + h
+    return side ? toScreen(v, (lim - b) / m, lim) : toScreen(v, x, y)
+  }
+  // Entirely above or below. Equal heights alone say nothing: a level tangent has them too.
+  const side = beyond(m * x0 + b)
+  if (side && side === beyond(m * x1 + b)) return
+  g.moveTo(...end(x0))
+  g.lineTo(...end(x1))
 }
 
 function stroke(g: Painter, l: Layer, s: Shape, v: Viewport): void {
@@ -354,7 +393,7 @@ function area(g: Painter, a: Area, v: Viewport): void {
 }
 
 function bars(g: Painter, b: NonNullable<Scene['bars']>, v: Viewport): void {
-  const half = Math.min(0.5 / v.ux - 1, 28) * 0.86
+  const half = Math.max(0.5, Math.min(0.5 / v.ux - 1, 28) * 0.86)
   g.fillStyle = b.color
   g.strokeStyle = b.color
   g.lineWidth = 1

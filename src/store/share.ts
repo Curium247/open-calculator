@@ -1,6 +1,6 @@
 import type { AngleMode } from '@/engine/exact'
 import type { VarDef } from '@/engine/variables'
-import { useGraph, type GraphItem } from './graph'
+import { HOME, useGraph, type GraphItem } from './graph'
 import { useSettings } from './settings'
 import { useVars } from './variables'
 import { cleanItems, cleanVars } from './workspaces'
@@ -17,7 +17,9 @@ const fromBase64Url = (s: string): string =>
 
 /** Equations, variables and viewport bounds, packed into the URL hash. Nothing leaves the browser. */
 export function encodeGraph(): string {
-  const { items, view, size } = useGraph.getState()
+  const { items, size, before, stats, view: now } = useGraph.getState()
+  // While a distribution is on screen, the equations' own view is the one put aside.
+  const view = stats.mode === 'off' ? now : (before?.view ?? HOME)
   const [w, h] = [(size.w || 800) / 2, (size.h || 500) / 2]
   const data: Shared = {
     e: items,
