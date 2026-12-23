@@ -73,7 +73,7 @@ const rules: Record<RuleKey, string> = {
 export const en = {
   errors, fixes, steps, rules,
   app: { name: 'Open Calculator', skip: 'Skip to calculator', offline: 'Ready to work offline' },
-  common: { close: 'Close', cancel: 'Cancel', save: 'Save', remove: 'Delete', copy: 'Copy', copied: 'Copied', saved: 'File saved', failed: 'That did not work. Please try again.', reset: 'Reset', add: 'Add', edit: 'Edit', from: 'from', to: 'to', done: 'Done', more: 'More', search: 'Search' },
+  common: { close: 'Close', cancel: 'Cancel', save: 'Save', remove: 'Delete', copy: 'Copy', copied: 'Copied', saved: 'File saved', failed: 'That did not work. Please try again.', storageFull: 'Storage is full, so new changes are not being saved. Delete some history or a workspace.', badLink: 'That link is damaged or incomplete.', reset: 'Reset', add: 'Add', edit: 'Edit', from: 'from', to: 'to', done: 'Done', more: 'More', search: 'Search' },
   mode: { label: 'Calculator mode', standard: 'Standard', graphing: 'Graphing', split: 'Split view' },
   header: { formulas: 'Formulas', tools: 'Tools', settings: 'Settings', workspaces: 'Workspaces', shortcuts: 'Keyboard shortcuts', palette: 'Command palette', undo: 'Undo', redo: 'Redo', angle: 'Angle unit', deg: 'Degrees', rad: 'Radians', grad: 'Gradians', language: 'עברית', history: 'History', variables: 'Variables' },
   calc: {

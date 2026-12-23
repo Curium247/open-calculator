@@ -11,9 +11,11 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.util.Base64;
+import android.util.Log;
 import android.webkit.WebStorage;
 import androidx.lifecycle.Lifecycle;
 import androidx.test.core.app.ActivityScenario;
@@ -21,6 +23,9 @@ import androidx.test.espresso.intent.Intents;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.concurrent.CountDownLatch;
@@ -58,6 +63,7 @@ public class AppTest {
         for (String key : new String[] { "7", "8" }) press(key);
         js("document.getElementById('calc-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
         until("(localStorage.getItem('oc-calculator') || '').includes('\"src\":\"78\"')");
+        picture("calculator");
     }
 
     @Test
@@ -70,6 +76,7 @@ public class AppTest {
     public void backClosesAPanelThenLeavesTheApp() {
         press("Formulas");
         until("!!document.querySelector('aside[role=dialog]')");
+        picture("formulas");
         back();
         until("!document.querySelector('aside[role=dialog]')");
         assertEquals(Lifecycle.State.RESUMED, app.getState());
@@ -93,13 +100,53 @@ public class AppTest {
     }
 
     @Test
-    public void opensASharedGraph() {
-        String json = "{\"e\":[{\"src\":\"y = x^2 - 3\"}],\"v\":[],\"b\":[-5,5,-5,5],\"a\":\"RAD\"}";
-        String data = Base64.encodeToString(json.getBytes(StandardCharsets.UTF_8), Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
-        Intent link = new Intent(Intent.ACTION_VIEW, Uri.parse("opencalc://graph#g=" + data)).setPackage(context.getPackageName()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(link);
+    public void opensASharedGraphOverWhateverIsOpen() {
+        press("Formulas");
+        until("!!document.querySelector('aside[role=dialog]')");
+        context.startActivity(new Intent(Intent.ACTION_VIEW, link("y = x^2 - 3")).setPackage(context.getPackageName()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         until("(localStorage.getItem('oc-graph') || '').includes('y = x^2 - 3')");
+        until("!!document.querySelector('canvas[role=application]') && !document.querySelector('aside[role=dialog]')");
+        picture("shared-graph");
+    }
+
+    @Test
+    public void doesNotReplayALinkWhenRestored() {
+        app.close();
+        launch(new Intent(Intent.ACTION_VIEW, link("y = x^2 - 3"), context, MainActivity.class));
+        until("(localStorage.getItem('oc-graph') || '').includes('y = x^2 - 3')");
+        js("localStorage.setItem('oc-graph', localStorage.getItem('oc-graph').replace('y = x^2 - 3', 'y = 5x'))");
+        app.recreate();
         until("!!document.querySelector('canvas[role=application]')");
+        SystemClock.sleep(1500);
+        assertEquals("true", js("localStorage.getItem('oc-graph').includes('y = 5x') && !localStorage.getItem('oc-graph').includes('x^2 - 3')"));
+    }
+
+    @Test
+    public void saysSoWhenAFileCannotBeSaved() {
+        press("Graphing");
+        until("!!document.querySelector('canvas[role=application]')");
+        Intents.init();
+        try {
+            intending(hasAction(Intent.ACTION_CREATE_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(Uri.fromFile(new File(context.getFilesDir(), "missing/folder/graph.svg")))));
+            exportSvg();
+            until("document.body.innerText.includes('did not work')");
+        } finally {
+            Intents.release();
+        }
+    }
+
+    @Test
+    public void clearsOldExportsOnly() throws Exception {
+        File folder = new File(context.getCacheDir(), "exports-test/1");
+        assertTrue(folder.isDirectory() || folder.mkdirs());
+        File old = new File(folder, "old.svg");
+        File fresh = new File(folder, "fresh.svg");
+        for (File f : new File[] { old, fresh }) Files.write(f.toPath(), new byte[] { 1 });
+        long now = System.currentTimeMillis();
+        assertTrue(old.setLastModified(now - TimeUnit.DAYS.toMillis(2)));
+        DevicePlugin.deleteOlder(folder.getParentFile(), now - TimeUnit.DAYS.toMillis(1));
+        assertFalse(old.exists());
+        assertTrue(fresh.exists());
     }
 
     @Test
@@ -111,9 +158,7 @@ public class AppTest {
         Intents.init();
         try {
             intending(hasAction(Intent.ACTION_CREATE_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(Uri.fromFile(target))));
-            press("Export");
-            until("!!document.querySelector('[role=menu]')");
-            js("[...document.querySelectorAll('[role=menu] button')].find((b) => b.textContent.includes('SVG')).click()");
+            exportSvg();
             for (int i = 0; i < 80 && target.length() == 0; i++) SystemClock.sleep(100);
         } finally {
             Intents.release();
@@ -127,12 +172,38 @@ public class AppTest {
         app.onActivity((a) -> a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
         SystemClock.sleep(1500);
         assertEquals("1", js("window.stillHere"));
+        picture("landscape");
         app.onActivity((a) -> a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED));
     }
 
     private void launch(Intent intent) {
         app = ActivityScenario.launch(intent);
         until("!!document.getElementById('calc-input') || !!document.querySelector('canvas')");
+    }
+
+    private static Uri link(String equation) {
+        String json = "{\"e\":[{\"src\":\"" + equation + "\"}],\"v\":[],\"b\":[-5,5,-5,5],\"a\":\"RAD\"}";
+        return Uri.parse("opencalc://graph#g=" + Base64.encodeToString(json.getBytes(StandardCharsets.UTF_8), Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING));
+    }
+
+    private void exportSvg() {
+        press("Export");
+        until("!!document.querySelector('[role=menu]')");
+        js("[...document.querySelectorAll('[role=menu] button')].find((b) => b.textContent.includes('SVG')).click()");
+    }
+
+    /** Gradle copies these off the device. A missing picture never fails a test. */
+    private static void picture(String name) {
+        String folder = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir");
+        if (folder == null) return;
+        SystemClock.sleep(600);
+        Bitmap screen = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
+        if (screen == null) return;
+        try (OutputStream out = new FileOutputStream(new File(folder, name + ".png"))) {
+            screen.compress(Bitmap.CompressFormat.PNG, 100, out);
+        } catch (IOException e) {
+            Log.w("AppTest", "No picture of " + name, e);
+        }
     }
 
     private void press(String label) {
