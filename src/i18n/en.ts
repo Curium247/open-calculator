@@ -42,12 +42,13 @@ const errors: Record<ErrorCode | WarningCode, Text> = {
   CONSTANT_PLOT: { title: 'This is a constant', why: 'There is no x here, so the graph is a horizontal line. Write y = … if that is what you want.' },
   PERCENT_OF: { title: '{pct} was taken from {base}', why: 'After + or −, a percentage means that share of the number before it. Write the percentage in brackets if you want the plain decimal.' },
   DOUBLE_EQUALS: { title: 'One = is enough', why: 'Double == comes from programming. It was read as a single equals sign.' },
+  E_LOOKS_SCI: { title: 'Did you mean a power of ten?', why: 'Here e is the number 2.718…, so this was read as {read}. For a power of ten, write a capital E: {text}.' },
   SLASH_IMPLICIT: { title: 'Check the denominator', why: 'This was read as ({left}) times {right}. If {right} belongs in the denominator, add brackets.' },
 }
 const fixes: Record<FixKey, string> = {
   addClose: 'Add missing {token}', removeClose: 'Remove extra {token}', addOpen: 'Add ( at the start', insertTimes: 'Insert × between {left} and {right}',
   define: 'Define {name}', complex: 'Switch to complex mode', toDeg: 'Switch to degrees', toRad: 'Switch to radians', removeOp: 'Remove {op}',
-  keepFirst: 'Keep only {op}', keepLast: 'Keep only {op}', insertDeg: 'Write {value}° instead', addYEquals: 'Write y = …', singleEquals: 'Use a single =',
+  keepFirst: 'Keep only {op}', keepLast: 'Keep only {op}', insertDeg: 'Write {value}° instead', addYEquals: 'Write y = …', singleEquals: 'Use a single =', sciNotation: 'Write {text}',
   removeChar: 'Remove {token}', groupDenominator: 'Put {den} in the denominator', fillSlot: 'Try {name} = 1',
 }
 const steps: Record<StepKey, string> = {

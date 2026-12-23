@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { MatrixTool } from '@/components/tools/MatrixTool'
+import { ErrorHelper } from '@/components/error-helper/ErrorHelper'
 import { SolverForm } from '@/components/formulas/SolverForm'
 import { Keypad } from '@/components/scientific/Keypad'
 import { answer, Outcome } from '@/components/scientific/Outcome'
@@ -156,5 +158,34 @@ describe('memory recalled in plain digits', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Recall memory' }))
     const o = line(useCalc.getState().input).outcome
     expect(o.kind === 'value' && o.value).toBe(m)
+  })
+})
+
+describe('a pasted number such as 1.5e-7', () => {
+  const sci = (src: string) => line(src).diagnostics.filter((d) => d.code === 'E_LOOKS_SCI')
+  it.each([
+    ['1.5e-7', '1.5E-7', 1.5 * Math.E - 7], ['1e+21', '1E21', Math.E + 21], ['2e-1', '2E-1', 2 * Math.E - 1], ['2e+1', '2E1', 2 * Math.E + 1], ['.5e-3', '.5E-3', 0.5 * Math.E - 3],
+    ['3*(1.5e-7)', '3*(1.5E-7)', 3 * (1.5 * Math.E - 7)], ['4+2e-3*5', '4+2E-3*5', 4 + 2 * Math.E - 15],
+  ])('%s keeps its value and is offered as %s', (src, want, value) => {
+    const [d, ...more] = sci(src)
+    expect([d.severity, more.length]).toEqual(['warning', 0])
+    const o = line(src).outcome
+    expect(o.kind === 'value' && o.value).toBeCloseTo(value, 9)
+    let out = ''
+    render(<ErrorHelper src={src} diagnostics={line(src).diagnostics} onChange={(s) => { out = s }} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Write / }))
+    expect(out).toBe(want)
+    expect(line(out).diagnostics).toEqual([])
+  })
+  it('is read as a power of ten after the repair', () => {
+    for (const [src, v] of [['1.5E-7', 1.5e-7], ['1E21', 1e21]] as const) { const o = line(src).outcome; expect(o.kind === 'value' && o.value).toBe(v) }
+  })
+  it.each(['2e', '2e^x', '3e+x', '2e*5', '2e^3', '2e - 3', '2 e-3', '2e+3x', '2e-1.5', 'e-3', '1.5E-7', '1e5', '1e21', '2e^-3', '2e+(3)', 'x2e-3', '2e/3'])('no warning for %s', (src) => {
+    expect(sci(src)).toEqual([])
+  })
+  it('stays silent where a field already reads it as a power of ten', () => {
+    render(<MatrixTool />)
+    fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: '1.5e-7' } })
+    expect(screen.queryByText(/power of ten/)).toBeNull()
   })
 })

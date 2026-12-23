@@ -42,12 +42,13 @@ export const he: Dict = {
     CONSTANT_PLOT: { title: 'זהו קבוע', why: 'אין כאן x, ולכן הגרף הוא קו אופקי. כתבו \u2066y = …\u2069 אם לזה התכוונתם.' },
     PERCENT_OF: { title: '{pct} חושבו מתוך {base}', why: 'אחרי + או −, אחוז פירושו החלק הזה מהמספר שלפניו. אם רציתם את השבר העשרוני עצמו, שימו את האחוז בסוגריים.' },
     DOUBLE_EQUALS: { title: 'מספיק = אחד', why: 'הסימן == מקורו בתכנות. הוא נקרא כסימן שוויון רגיל.' },
+    E_LOOKS_SCI: { title: 'התכוונתם לחזקה של 10?', why: 'כאן e הוא המספר 2.718…, ולכן הביטוי נקרא כ־\u2066{read}\u2069. לחזקה של 10 כתבו E גדולה: \u2066{text}\u2069.' },
     SLASH_IMPLICIT: { title: 'בדקו את המכנה', why: 'הביטוי נקרא כ־({left}) כפול {right}. אם {right} שייך למכנה, הוסיפו סוגריים.' },
   },
   fixes: {
     addClose: 'הוספת {token} חסר', removeClose: 'מחיקת {token} מיותר', addOpen: 'הוספת \u2066(\u2069 בהתחלה', insertTimes: 'הוספת × בין {left} ל־{right}',
     define: 'הגדרת {name}', complex: 'מעבר למספרים מרוכבים', toDeg: 'מעבר למעלות', toRad: 'מעבר לרדיאנים', removeOp: 'מחיקת {op}',
-    keepFirst: 'השארת {op} בלבד', keepLast: 'השארת {op} בלבד', insertDeg: 'כתיבת \u2066{value}°\u2069 במקום', addYEquals: 'כתיבת \u2066y = …\u2069', singleEquals: 'שימוש ב־= אחד',
+    keepFirst: 'השארת {op} בלבד', keepLast: 'השארת {op} בלבד', insertDeg: 'כתיבת \u2066{value}°\u2069 במקום', addYEquals: 'כתיבת \u2066y = …\u2069', singleEquals: 'שימוש ב־= אחד', sciNotation: 'כתיבת \u2066{text}\u2069',
     removeChar: 'מחיקת {token}', groupDenominator: 'העברת {den} למכנה', fillSlot: 'נסו \u2066{name} = 1\u2069',
   },
   steps: {

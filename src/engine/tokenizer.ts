@@ -91,7 +91,20 @@ export function tokenize(src: string, known: ReadonlySet<string> = new Set()): {
 
     // 1E5, 1.5E-3 and 1e5 are scientific notation; "2e-3" stays "2·e − 3".
     const m = /^(?:\d+\.?\d*|\.\d+)(?:E[+-]?\d+|e\d+)?/.exec(rest)
-    if (m) { push('num', m[0], i + m[0].length); continue }
+    if (m) {
+      // A number pasted from a spreadsheet or a program looks just like that, so it gets a word of warning.
+      const sci = /^(\d+\.?\d*|\.\d+)e([+\-−])(\d+)(?![\p{L}\d_.])/u.exec(rest)
+      if (sci && !/[\p{L}\d_.]$/u.test(src.slice(0, i))) {
+        const [raw, digits, sign, power] = sci
+        const text = `${digits}E${sign === '+' ? '' : '-'}${power}`
+        diagnostics.push({
+          severity: 'warning', code: 'E_LOOKS_SCI', span: { start: i, end: i + raw.length }, params: { read: `${digits}·e ${sign} ${power}`, text },
+          fixes: [{ labelKey: 'sciNotation', params: { text }, action: { type: 'replace', start: i, end: i + raw.length, text } }],
+        })
+      }
+      push('num', m[0], i + m[0].length)
+      continue
+    }
 
     const word = /^([A-Za-z]+)(_[A-Za-z0-9]+)?(\d*)/.exec(rest)
     if (word) {
