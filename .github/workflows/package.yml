@@ -22,7 +22,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Publish each version that is not there yet
+      - name: Publish each version that is not there yet, and check it
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -30,12 +30,16 @@ jobs:
           url="https://maven.pkg.github.com/${GITHUB_REPOSITORY,,}"
           for apk in downloads/open-calculator-*.apk; do
             version=$(basename "$apk" .apk); version=${version#open-calculator-}
-            pom="$url/io/github/curium247/open-calculator/$version/open-calculator-$version.pom"
-            if curl -sfL -o /dev/null -u "$GITHUB_ACTOR:$GITHUB_TOKEN" "$pom"; then
+            file="$url/io/github/curium247/open-calculator/$version/open-calculator-$version"
+            if curl -sfL -o /dev/null -u "$GITHUB_ACTOR:$GITHUB_TOKEN" "$file.pom"; then
               echo "$version is already published"
-              continue
+            else
+              mvn -B -ntp deploy:deploy-file -DrepositoryId=github -Durl="$url" -Dfile="$apk" \
+                -DgroupId=io.github.curium247 -DartifactId=open-calculator -Dversion="$version" -Dpackaging=apk \
+                -DgeneratePom.description="Open Calculator for Android 8 or newer (test build)"
             fi
-            mvn -B -ntp deploy:deploy-file -DrepositoryId=github -Durl="$url" -Dfile="$apk" \
-              -DgroupId=io.github.curium247 -DartifactId=open-calculator -Dversion="$version" -Dpackaging=apk \
-              -DgeneratePom.description="Open Calculator for Android 8 or newer (test build)"
+            # Read it back: the package must hold exactly the file in downloads/.
+            curl -sfL --retry 5 --retry-all-errors -o published.apk -u "$GITHUB_ACTOR:$GITHUB_TOKEN" "$file.apk"
+            cmp "$apk" published.apk
+            echo "$version checked: $(sha256sum < published.apk)"
           done
