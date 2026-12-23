@@ -53,13 +53,19 @@ describe('the height of the keys and the display above them', () => {
   const css = readFileSync('src/index.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
   const rules = [...css.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, sel, body]) => ({ sel: sel.trim(), body }))
   it('comes from the screen and the settings only', () => {
-    const placing = rules.filter(({ sel }) => /\.(?:pad(?:-quick|-side|-scroll)?|calc-stack|screen-wrap)(?![\w-])/.test(sel))
+    const placing = rules.filter(({ sel }) => /(?:\.(?:pad(?:-quick|-side|-scroll)?|calc-stack|screen-wrap)|\.calc-stack > \.screen)\s*(?:,|$)/.test(sel))
     expect(placing.length).toBeGreaterThan(8)
     const used = new Set(placing.flatMap(({ body }) => [...body.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1])))
     expect([...used].filter((v) => !['--gap', '--g', '--rows', '--room', '--key', '--key-h', '--math'].includes(v))).toEqual([])
   })
   it('is set for a display standing on the keys, not just at least that much', () => {
     expect(rules.find(({ sel }) => sel === '.calc-stack > .screen')?.body).toMatch(/(?:^|[ ;])height:/)
+  })
+  it('is lower for a mouse only, where the examples and the history must show below the keys', () => {
+    // A laptop with a touch screen counts as touch.
+    const mouse = css.slice(css.indexOf('@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse))'))
+    expect(css).toContain('(not (any-pointer: coarse))')
+    expect(mouse).toMatch(/^[^{]*\{\s*\.calc-stack \{ height: auto; \}\s*\.calc-stack > \.screen \{\s*flex-grow: 0;\s*height: min\(clamp\(13\.875rem/)
   })
 })
 

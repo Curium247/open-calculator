@@ -220,6 +220,28 @@
   .pad-quick > .quick { display: none; }
   .pad:not(.pad-side) { flex-shrink: 1; min-height: 0; overflow-y: auto; }
 }
+/*
+ * With a mouse and no touch, what comes below the keys (the first examples, the history) matters more than a tall display:
+ * it is lower, though just as fixed, and as tall as on touch where the window has the height or the maths text is large.
+ */
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .calc-stack { height: auto; }
+  .calc-stack > .screen {
+    flex-grow: 0;
+    height: min(clamp(13.875rem + 9.9rem * max(0, var(--math, 1) - 1), 100cqh - 33rem, 17.5rem + 5.4rem * max(0, var(--math, 1) - 1)), 100cqh - 13rem);
+  }
+  @container calc (min-height: 39.001rem) { .calc-stack > .pad { --room: calc(100cqh - 14.875rem - 9.9rem * max(0, var(--math, 1) - 1)); } }
+  /* Its buttons share a row with the angle switch, which leaves the maths as much height as before. */
+  @container calc (39rem < height <= 50.5rem) {
+    .calc-stack > .screen { grid-template: 'tools actions' auto 'sheet sheet' minmax(8.5rem, 1fr) 'help help' auto / auto minmax(0, 1fr); }
+    .calc-stack > .screen:has(.screen-help) { grid-template-rows: auto minmax(clamp(5.75rem, var(--maths, 0px) + 3rem, 14rem), 1fr) auto; }
+    .calc-stack > .screen:has(.screen-help) .screen-body { padding-block: 0.125rem; }
+    .calc-stack .screen-help { padding: 0.25rem; }
+    .calc-stack .screen-actions { border-top: 0; }
+    .calc-stack .screen-actions > .scroll-inner { flex-wrap: nowrap; padding-inline-start: 0; scrollbar-width: none; }
+    .calc-stack .screen-actions > .scroll-inner > * { flex-shrink: 0; }
+  }
+}
 /* Large text on a low screen: the equation comes first, its tools after. */
 @container calc (max-height: 8.9rem) {
   .screen { grid-template: 'sheet sheet' minmax(6.375rem, 1fr) 'tools actions' auto 'help help' auto / auto minmax(0, 1fr); }
