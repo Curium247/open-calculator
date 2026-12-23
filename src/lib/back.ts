@@ -19,3 +19,8 @@ export function goBack(): boolean {
   top?.()
   return !!top
 }
+
+/** Closes everything that is open, newest first. */
+export function closeAll(): void {
+  for (const close of [...layers].reverse()) close()
+}

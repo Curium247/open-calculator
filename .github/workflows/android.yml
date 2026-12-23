@@ -74,3 +74,35 @@ jobs:
           disable-animations: true
           working-directory: android
           script: ./gradlew :app:connectedDebugAndroidTest
+      - name: List every test that ran
+        if: always()
+        working-directory: android/app
+        # Without this, a run that found no tests would look just like one that passed them all.
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          import xml.etree.ElementTree as xml
+          want = {m for f in pathlib.Path('src/androidTest').rglob('*.java') for m in re.findall(r'@Test[^{;]*?\bvoid (\w+)\(', f.read_text())}
+          ran, bad = set(), 0
+          for f in sorted(pathlib.Path('build/outputs/androidTest-results/connected').rglob('TEST-*.xml')):
+              for t in xml.parse(f).getroot().iter('testcase'):
+                  result = 'FAILED' if t.find('failure') is not None or t.find('error') is not None else 'skipped' if t.find('skipped') is not None else 'passed'
+                  print(f"{result:8}{t.get('name')} ({t.get('time')} s)")
+                  for why in t.findall('failure') + t.findall('error'):
+                      lines = (why.text or why.get('message') or 'no message').strip().splitlines()
+                      # The message, which can be several lines, and where in our own tests it came from.
+                      ours = [l for l in lines[12:] if 'opencalculator' in l]
+                      print('\n'.join('          ' + l.rstrip()[:400] for l in lines[:12] + ours[:5]))
+                  if result != 'skipped': ran.add(t.get('name'))
+                  bad += result == 'FAILED'
+          print(f'{len(ran & want)} of {len(want)} tests ran, {bad} failed')
+          if want - ran: print('Never ran:', ', '.join(sorted(want - ran)))
+          sys.exit(bool(bad or not want or want - ran))
+          PY
+      - name: Keep screenshots from the device
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots-api-${{ matrix.api }}
+          path: android/app/build/outputs/connected_android_test_additional_output/
+          if-no-files-found: warn

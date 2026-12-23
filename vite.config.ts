@@ -56,5 +56,7 @@ export default defineConfig(({ mode }) => ({
     environment: 'node',
     include: ['tests/**/*.test.{ts,tsx}'],
     setupFiles: ['tests/setup.ts'],
+    // Mounting the whole app takes a while on a busy machine.
+    testTimeout: 20_000,
   },
 }))

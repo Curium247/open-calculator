@@ -2,11 +2,12 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { evaluateLine, type LineResult } from '@/engine/calc'
-import type { Env, Value } from '@/engine/evaluate'
-import type { Exact } from '@/engine/exact'
+import { isMatrix, type Env, type Value } from '@/engine/evaluate'
+import { toSource, type Exact } from '@/engine/exact'
+import { resolveFn } from '@/engine/names'
 import { normalizeInput } from '@/engine/tokenizer'
 import { storage, uid } from './persist'
-import { currentEnv, useEnv, useVars } from './variables'
+import { currentEnv, numText, useEnv, useVars } from './variables'
 
 export interface Entry {
   id: string
@@ -16,7 +17,7 @@ export interface Entry {
   /** Entry whose value Ans refers to. */
   ansRef: string | null
   /** Ans, frozen when the entry it came from is deleted. */
-  ansValue?: number
+  ansValue?: Value
 }
 
 interface CalcStore {
@@ -46,6 +47,28 @@ interface CalcStore {
 }
 
 const LIMIT = 200
+
+/** Removes lines from the tape. Lines that used their answers keep the values, frozen. */
+function drop(entries: Entry[], gone: (e: Entry, i: number) => boolean): Entry[] {
+  const out = new Set(entries.filter(gone).map((e) => e.id))
+  if (!out.size) return entries
+  const left = entries.filter((e) => !out.has(e.id))
+  if (!left.some((e) => e.ansRef && out.has(e.ansRef))) return left
+  const results = evaluateHistory(entries, currentEnv().env)
+  return left.map((e) => (e.ansRef && out.has(e.ansRef) ? { ...e, ansRef: null, ansValue: ansFor(e, results)?.value } : e))
+}
+
+const written = (v: Value, exact: Exact | null): string => {
+  if (exact) return toSource(exact)
+  if (typeof v === 'number') return numText(v, 16)
+  if (isMatrix(v)) return `[${v.rows.map((r) => r.map((x) => numText(x, 16)).join(',')).join(';')}]`
+  return `${numText(v.re, 16)}+(${numText(v.im, 16)})*i`
+}
+/** Ans moves on with every line, so a variable made from it takes the value it had. */
+function define(line: LineResult | undefined): void {
+  const o = line?.outcome
+  if (o?.kind === 'assign') useVars.getState().setVar(o.name, line!.uses.includes('Ans') ? written(o.value, o.exact) : o.expr)
+}
 
 /** The live selection in the source field, reported by the editor so keypad presses land at the caret. */
 export const selection = { start: 0, end: 0 }
@@ -85,8 +108,11 @@ export const useCalc = create<CalcStore>()(
         if (start === end) {
           if (!start) return
           // Remove "sin(", "sqrt(" and blanks as one unit, the way a calculator key would.
-          const unit = /(?:[A-Za-z]{2,}\(|\{[^{}]*\}|.)$/su.exec(input.slice(0, start))
-          start -= unit ? unit[0].length : 1
+          const before = input.slice(0, start)
+          const letters = /([A-Za-z]{2,})\($/.exec(before)?.[1] ?? ''
+          // In "2xsin(" only the function goes, not the x in front of it.
+          const fn = [...letters].map((_, i) => letters.slice(i)).find((s) => s.length > 1 && resolveFn(s))
+          start -= fn ? fn.length + 1 : /(?:\{[^{}]*\}|.)$/su.exec(before)?.[0].length ?? 1
         }
         setInput(input.slice(0, start) + input.slice(end), start)
       },
@@ -111,10 +137,10 @@ export const useCalc = create<CalcStore>()(
         const results = evaluateHistory(entries, currentEnv().env)
         const line = evaluateLine(src, withAns(currentEnv().env, ansFor({ ansRef }, results)))
         if (line.outcome.kind === 'error' || line.outcome.kind === 'empty') return line
-        if (line.outcome.kind === 'assign') useVars.getState().setVar(line.outcome.name, line.outcome.expr)
+        define(line)
         const entry: Entry = { id: uid(), src, at: Date.now(), pinned: false, ansRef }
         const over = entries.length - LIMIT
-        const kept = over >= 0 ? entries.filter((e, i) => e.pinned || i > over) : entries
+        const kept = drop(entries, (e, i) => !e.pinned && i <= over)
         set({ entries: [...kept, entry] })
         get().setInput('')
         return line
@@ -122,16 +148,11 @@ export const useCalc = create<CalcStore>()(
       editEntry: (id, raw) => {
         const src = normalizeInput(raw)
         set((s) => ({ entries: s.entries.map((e) => (e.id === id ? { ...e, src } : e)) }))
-        const line = evaluateLine(src, currentEnv().env)
-        if (line.outcome.kind === 'assign') useVars.getState().setVar(line.outcome.name, line.outcome.expr)
+        define(evaluateHistory(get().entries, currentEnv().env).get(id))
       },
-      removeEntry: (id) => set((s) => {
-        const ans = ansFor({ ansRef: id }, evaluateHistory(s.entries, currentEnv().env))
-        const ansValue = typeof ans?.value === 'number' ? ans.value : undefined
-        return { entries: s.entries.filter((e) => e.id !== id).map((e) => (e.ansRef === id ? { ...e, ansRef: null, ansValue } : e)) }
-      }),
+      removeEntry: (id) => set((s) => ({ entries: drop(s.entries, (e) => e.id === id) })),
       togglePin: (id) => set((s) => ({ entries: s.entries.map((e) => (e.id === id ? { ...e, pinned: !e.pinned } : e)) })),
-      clearHistory: () => set((s) => ({ entries: s.entries.filter((e) => e.pinned).map((e) => ({ ...e, ansRef: null })) })),
+      clearHistory: () => set((s) => ({ entries: drop(s.entries, (e) => !e.pinned) })),
       browse: (dir) => {
         const { entries, browsing, setInput } = get()
         if (!entries.length) return

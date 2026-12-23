@@ -22,7 +22,11 @@ interface VarStore {
   replaceAll: (defs: VarDef[]) => void
 }
 
-export const numText = (v: number): string => String(Number(v.toPrecision(10)))
+/** Always in plain digits: the parser reads the "e" of 1.5e-7 as Euler's number. */
+export function numText(v: number, digits = 10): string {
+  const s = String(Number(v.toPrecision(digits)))
+  return s.includes('e') ? v.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: digits }) : s
+}
 
 /** A range that contains v and feels right for its size. */
 export function defaultSlider(v = 1): Slider {
@@ -90,7 +94,8 @@ export function animateSliders(dt: number): void {
     let to = (Number.isFinite(v) ? v : min) + (dir * (max - min) * dt) / 6
     if (to >= max) { to = max; dir = -1 } else if (to <= min) { to = min; dir = 1 }
     direction.set(name, dir)
-    next[name] = Number(to.toFixed(4))
+    // Fine enough for the track, or a slider from 0 to 0.01 would round back to where it was.
+    next[name] = Number(to.toFixed(Math.min(20, Math.max(4, 4 - Math.floor(Math.log10(max - min))))))
   }
   useVars.getState().setMany(next)
 }

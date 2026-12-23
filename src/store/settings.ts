@@ -55,7 +55,7 @@ export const useSettings = create<Settings & Actions>()(
       ...initial(),
       set: (patch) => set(patch),
       // Language, mode and maths settings are not "appearance", so they survive a reset.
-      resetAppearance: () => set(({ lang, mode, angle, complex, onboarded }) => ({ ...DEFAULTS, lang, mode, angle, complex, onboarded })),
+      resetAppearance: () => set(({ lang, mode, angle, digits, exact, complex, polar, onboarded }) => ({ ...DEFAULTS, lang, mode, angle, digits, exact, complex, polar, onboarded })),
     }),
     { name: 'oc-settings', storage, version: 1 },
   ),

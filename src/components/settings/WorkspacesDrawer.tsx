@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { fmt, useT } from '@/i18n'
 import { download } from '@/lib/actions'
 import { useBack } from '@/lib/back'
+import { NATIVE } from '@/lib/platform'
 import { useCalc } from '@/store/calculator'
 import { useGraph } from '@/store/graph'
 import { useUi } from '@/store/ui'
@@ -34,7 +35,7 @@ export function WorkspacesDrawer() {
               </div>
               <div className="flex items-center gap-1 ps-1.5 text-xs text-ink-2">
                 <span className="me-auto">{fmt(t.work.items, { h: on ? lines : w.data.calc.entries.length, g: on ? plots : w.data.graph.items.length })}</span>
-                <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label={t.work.export} title={t.work.export} onClick={() => void download(`${nameOf(w.name).replace(/[\\/:*?"<>|]+/g, '-')}.json`, exportJson(w), 'application/json')}><Download size={15} /></button>
+                <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label={t.work.export} title={t.work.export} onClick={() => void download(`${nameOf(w.name)}.json`, exportJson(w), 'application/json')}><Download size={15} /></button>
                 {list.length > 1 && <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label={t.common.remove} title={t.common.remove} onClick={() => setAsking(w.id)}><Trash2 size={15} /></button>}
               </div>
               {asking === w.id && (
@@ -52,7 +53,8 @@ export function WorkspacesDrawer() {
         <button type="button" className="btn btn-primary" onClick={() => create('', false)}><Plus size={16} aria-hidden /> {t.work.create}</button>
         <button type="button" className="btn" onClick={() => create(`${nameOf(list.find((w) => w.id === current)?.name ?? '')} 2`, true)}><Copy size={15} aria-hidden /> {t.work.copy}</button>
         <button type="button" className="btn" onClick={() => file.current?.click()}><FolderInput size={15} aria-hidden /> {t.work.import}</button>
-        <input ref={file} type="file" accept=".json,application/json" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) notify(f.size < 5e6 && importJson(await f.text()) ? t.work.imported : t.work.bad) }} />
+        {/* Android's picker greys out files whose type it does not know, and .json files often arrive that way. */}
+        <input ref={file} type="file" accept={NATIVE ? undefined : '.json,application/json'} hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) notify(f.size < 5e6 && importJson(await f.text()) ? t.work.imported : t.work.bad) }} />
       </div>
     </Drawer>
   )
