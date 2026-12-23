@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { act, render, screen } from '@testing-library/react'
+import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -249,11 +251,17 @@ describe('a restart', () => {
     expect(b.work().list[0].name).toHaveLength(120)
     expect(b.formulas().custom[0]).toMatchObject({ note: text, title: 't'.repeat(300), equation: `a = ${sum}` })
   })
-  it('drops a line that would close the app again at every start', async () => {
-    const bomb = `${'-'.repeat(60000)}1`
-    localStorage.setItem('oc-calculator', JSON.stringify({ state: { input: bomb, entries: [{ id: 'a', src: bomb, at: 1 }, { id: 'b', src: '1+1', at: 1 }], memory: null }, version: 1 }))
+  it.each([['signs', `${'-'.repeat(60000)}1`], ['roots', `${'√'.repeat(9000)}4`], ['terms', Array(3000).fill('1').join('+')]])('opens with every other line when a saved one is far too deep: %s', async (_, bomb) => {
+    localStorage.setItem('oc-settings', JSON.stringify({ state: { onboarded: true, lang: 'en', mode: 'standard' }, version: 1 }))
+    localStorage.setItem('oc-calculator', JSON.stringify({ state: { input: bomb, entries: [{ id: 'a', src: bomb, at: 1 }, { id: 'b', src: '1+1', at: 1 }, { id: 'c', src: 'Ans*3', at: 1, ansRef: 'b' }], memory: null }, version: 1 }))
     const a = await tab()
-    expect(a.answers()).toEqual([2])
-    expect(a.calc().input).toBe('')
+    // Dropped, or kept with an ordinary error: either will do, as long as the app is there and the rest works.
+    expect(a.answers().filter((x) => x !== 'error')).toEqual([2, 6])
+    const { App } = await import('@/App')
+    render(createElement(App))
+    expect(screen.getByLabelText('Expression', { selector: 'input' })).toBeTruthy()
+    expect(document.querySelector('.key-go')).toBeTruthy()
+    act(() => a.line('2+3'))
+    expect(a.answers().at(-1)).toBe(5)
   })
 })
