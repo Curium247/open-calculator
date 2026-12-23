@@ -21,7 +21,7 @@ export const sequences: Formula[] = [
   {
     id: 'geometric-term', category: 'sequences', levels: ['3', '4', '5'], tags: ['סדרה הנדסית'],
     title: b('Geometric sequence: nth term', 'סדרה הנדסית: האיבר ה־n'), desc: b('Each term is multiplied by the same ratio q.', 'כל איבר מתקבל מקודמו בכפל במנה q.'),
-    equation: 'a_n = a_1 q^(n - 1)', vars: [fv('a_n', 'nth term', 'האיבר ה־n'), fv('a_1', 'first term', 'האיבר הראשון', '3'), fv('q', 'common ratio', 'מנת הסדרה', '2'), n('6')],
+    equation: 'a_n = a_1 q^(n - 1)', vars: [fv('a_n', 'nth term', 'האיבר ה־n'), fv('a_1', 'first term', 'האיבר הראשון', '3'), fv('q', 'common ratio', 'מנת הסדרה', '2', { nonzero: true }), n('6')],
   },
   {
     id: 'geometric-sum', category: 'sequences', levels: ['3', '4', '5'], tags: ['סדרה הנדסית'],

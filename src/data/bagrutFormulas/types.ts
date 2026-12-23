@@ -9,6 +9,8 @@ export interface FormulaVar extends Domain {
   name: string
   /** min and max themselves are not allowed: a side of 0 is no side. */
   open?: boolean
+  /** May be negative but not 0, such as the ratio of a geometric sequence. */
+  nonzero?: boolean
   /** An angle that may also be 0 or a straight angle, such as the one between parallel vectors. */
   flat?: boolean
   en: string

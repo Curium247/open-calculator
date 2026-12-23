@@ -81,6 +81,10 @@ describe('own formulas', () => {
     type(/^Formula/, 'E = m*c^2'); fireEvent.click(button('Save'))
     expect(useFormulas.getState().custom).toHaveLength(1)
   })
+  it.each(['π = C/d', 'pi = C/(2r)', 'φ = a/b'])('accepts %s, which is about the constant itself', (eq) => {
+    openFormulas('Law of Sines'); fireEvent.click(button(/Add your own/)); fill('mine', eq)
+    expect(useFormulas.getState().custom).toHaveLength(1)
+  })
   it('survives an edit that removes the unknown being solved for', () => {
     act(() => useFormulas.getState().save({ title: 'קינטית', note: '', equation: 'E = m*v', levels: [], tags: [] }))
     openFormulas('קינטית')
@@ -127,6 +131,23 @@ describe('equation solver', () => {
     // x² + 1e-7x = 0, not x² + (e − 7)x = 0
     const out = flat([...quad('1', '1e-7', '0')].at(-1)!)
     expect(out).toContain('x2=0'); expect(out).not.toContain('4.28')
+  })
+  it.each([['-1e-7', 3.162277660e-4], ['−1e−7', 3.162277660e-4], ['(-1e-7)', 3.162277660e-4], ['-(1e-7)', 3.162277660e-4], ['-1E-7', 3.162277660e-4], ['-4e-2', 0.2], ['-.4e-1', 0.2], ['-1e+2', 10], ['-9e2', 30], ['-1/1e-2', 10]])('x² + c = 0 for c = %s', (c, root) => {
+    act(() => useSettings.getState().set({ exact: false }))
+    openTool('solver')
+    const roots = flat([...quad('1', '0', c)].at(-1)!).split(',').map((s) => Number(s.replace(/^x\d=/, '').replace(/×10(-?\d+)/, 'e$1')))
+    expect(roots).toHaveLength(2)
+    expect(roots[1]).toBeCloseTo(root, 9)
+    expect(roots[0]).toBeCloseTo(-root, 9)
+  })
+  it.each(['1e-7', '(1e-7)', '+1e-7', '1E-7', '4e2'])('x² + c = 0 has no real root for c = %s', (c) => {
+    openTool('solver')
+    expect(flat([...quad('1', '0', c)].at(-1)!)).not.toMatch(/\d/)
+  })
+  it('a coefficient with an unknown name in it is not computed', () => {
+    openTool('solver')
+    const n = document.querySelectorAll('.text-accent.sheet').length
+    for (const c of ['0x10', 'k', '1/0', '1e-', 'Infinity']) { expect(quad('1', '0', c), c).toHaveLength(n - 1); expect(boxes('c')[0].getAttribute('aria-invalid'), c).toBe('true') }
   })
   it('shows no answer while a field is unfinished', () => { openTool('solver'); const n = document.querySelectorAll('.text-accent.sheet').length; expect(quad('1', '-', '6')).toHaveLength(n - 1) })
 })

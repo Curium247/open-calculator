@@ -1,7 +1,6 @@
 import { CornerDownLeft } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { evaluateLine } from '@/engine/calc'
-import { normalizeInput } from '@/engine/tokenizer'
 import { fmt, useT } from '@/i18n'
 import { inspect } from '@/lib/actions'
 import { useSettings } from '@/store/settings'
@@ -10,6 +9,7 @@ import { Segmented } from '../common/Segmented'
 import { ErrorHelper } from '../error-helper/ErrorHelper'
 import { Tex } from '../common/Tex'
 import { Outcome } from '../scientific/Outcome'
+import { numberText } from '../formulas/number'
 import { reveal } from '../formulas/reveal'
 
 type Cells = string[][]
@@ -31,7 +31,7 @@ export function MatrixTool() {
   const [op, setOp] = useState('A*B')
   const n = Number(size)
   const src = useMemo(() => {
-    const text = (m: Cells) => `[${m.slice(0, n).map((r) => r.slice(0, n).map((c) => normalizeInput(c).trim() || '0').join(', ')).join('; ')}]`
+    const text = (m: Cells) => `[${m.slice(0, n).map((r) => r.slice(0, n).map((c) => numberText(c) || '0').join(', ')).join('; ')}]`
     // In one pass, so that a cell holding a stored variable called B is left alone.
     return op.replace(/\b[AB]\b/g, (m) => text(m === 'A' ? a : b))
   }, [a, b, op, n])
