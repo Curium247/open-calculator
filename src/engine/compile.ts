@@ -9,9 +9,10 @@ export type Compiled = (s: Scope) => number
 /**
  * Turns an AST into nested closures for plotting and numeric calculus.
  * Undefined points come back as NaN; explaining them is the evaluator's job.
+ * `finest` is the precision asked of a single integral.
  */
-export function compile(n: Node, angle: AngleMode): Compiled {
-  const c = (x: Node) => compile(x, angle)
+export function compile(n: Node, angle: AngleMode, finest = 1e-14): Compiled {
+  const c = (x: Node) => compile(x, angle, finest)
   switch (n.type) {
     case 'num': { const k = n.value; return () => k }
     case 'var': {
@@ -56,19 +57,21 @@ export function compile(n: Node, angle: AngleMode): Compiled {
       }
     }
     case 'chain': { const ps = n.parts.map(c); return (s) => +ps.every((p) => p(s) === 1) }
-    case 'call': return compileCall(n.fn, n, angle, c)
+    case 'call': return compileCall(n.fn, n, angle, c, finest)
     default: return () => NaN
   }
 }
 
 /** Nested sums and integrals multiply their work, so one outermost call may evaluate its bodies only this often. */
-const BUDGET = 2_000_000
+const BUDGET = 4_000_000
 let spent = 0
 let nesting = 0
+/** Evaluations of calculus bodies so far, by which the solver judges what one more point costs. */
+export let work = 0
 
-const CALCULUS = new Set(['sum', 'prod', 'int', 'deriv', 'lim'])
+export const CALCULUS = new Set(['sum', 'prod', 'int', 'deriv', 'lim'])
 
-function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: AngleMode, c: (x: Node) => Compiled): Compiled {
+function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: AngleMode, c: (x: Node) => Compiled, finest: number): Compiled {
   if (CALCULUS.has(fn)) {
     const bv = n.args[1]
     if (bv?.type !== 'var') return () => NaN
@@ -83,6 +86,7 @@ function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: Angl
       nesting++
       try {
         return run((x) => {
+          work++
           if (++spent > BUDGET) return NaN
           inner[name] = x
           return body(inner)
@@ -94,7 +98,7 @@ function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: Angl
       walk(n.args[0], (k) => { if (k.type === 'call' && CALCULUS.has(k.fn)) inner = true })
       // Full precision for a single integral. Nested ones multiply its cost, and the outer one
       // cannot settle more finely than the values it is given.
-      return (s) => withVar(s, (f) => N.integrate(f, a(s), b(s), inner ? 1e-9 : nesting > 1 ? 1e-11 : 1e-14))
+      return (s) => withVar(s, (f) => N.integrate(f, a(s), b(s), inner ? 1e-9 : nesting > 1 ? 1e-11 : finest, inner || nesting > 1))
     }
     if (fn === 'deriv') return (s) => withVar(s, (f) => N.derivativeAt(f, a(s)))
     if (fn === 'lim') {
@@ -115,7 +119,7 @@ function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: Angl
         size += Math.abs(t)
       }
       // Terms that cancel leave rounding dust behind.
-      return fn === 'sum' && Math.abs(r) <= 1e-15 * size ? 0 : r
+      return fn === 'sum' && Number.isFinite(r) && Math.abs(r) <= 1e-15 * size ? 0 : r
     })
   }
   const args = n.args.map(c)

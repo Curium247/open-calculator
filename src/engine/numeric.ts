@@ -13,7 +13,8 @@ function quarterTurns(x: number, quarter: number): number | null {
   const q = x / quarter
   const n = Math.round(q)
   const noise = 4e-16 * Math.max(1, Math.abs(q))
-  return noise < 1e-9 && Math.abs(q - n) < noise ? ((n % 4) + 4) % 4 : null
+  // Around 0 there is nothing to repair: sin of a tiny number is that number, not 0.
+  return noise < 1e-9 && (n ? Math.abs(q - n) < noise : x === 0) ? ((n % 4) + 4) % 4 : null
 }
 /** Whole turns are dropped while they are still exact, so sin(3600000000030°) keeps all its digits. */
 const reduced = (x: number, quarter: number, unit: number): number => (unit === 1 ? x : (x % (4 * quarter)) * unit)
@@ -33,8 +34,8 @@ export const cosIn = (x: number, mode: AngleMode): number => cosine(x, QUARTER[m
 /**
  * A trig or inverse trig function in one angle unit; NaN means "undefined here", which the
  * diagnosing evaluator turns into a message. The name and unit are looked up once, not per
- * point: with the lookup inside a hot loop, tan(x) now and then turned into NaN halfway
- * through a search once the JavaScript engine had optimised it, and equations lost their roots.
+ * point, which also keeps hot loops simple. (With the lookup in the loop, tan(x) was seen to turn
+ * into NaN halfway through a search in some runs; a fault in optimised code is suspected, not shown.)
  */
 export function trigFn(fn: string, mode: AngleMode): Fn1 {
   const [quarter, unit] = [QUARTER[mode], toRad[mode]]
@@ -93,7 +94,7 @@ export function mod(a: number, b: number): number {
   const r = a % b
   const m = r !== 0 && r < 0 !== b < 0 ? r + b : r
   const noise = Math.min(1e-9 * Math.abs(b), 4e-16 * Math.abs(a))
-  return Math.abs(m) <= noise || Math.abs(m - b) <= noise ? 0 : m
+  return Math.abs(r) <= noise || Math.abs(r) >= Math.abs(b) - noise ? 0 : m
 }
 /** Rounds half away from zero, on the decimal digits as written: 1.005 to two places is 1.01. */
 export function roundTo(x: number, places = 0): number {
@@ -162,73 +163,110 @@ function gk15(f: Fn1, a: number, b: number): [number, number, number] {
 }
 
 /** Integral over a ray [a, ∞) or (−∞, a], summed over blocks that double in length. */
-function tail(f: Fn1, a: number, dir: 1 | -1): { v: number; size: number } {
+function tail(f: Fn1, a: number, dir: 1 | -1, nested: boolean): { v: number; size: number } {
   const g: Fn1 = (t) => f(a + dir * t)
+  const bad = { v: NaN, size: NaN }
   let [v, size] = [0, 0]
   const blocks: number[] = []
   let [oneSign, last] = [true, 1]
+  const fade = () => { const [x, y, z] = blocks.slice(-3); return { z, ratio: z / y, steady: Math.abs(z / y - y / x) <= 1e-3 } }
   for (let k = 0; k < 48; k++) {
-    const p = piece(g, k ? 2 ** (k - 1) : 0, 2 ** k, k > 3 ? 32 : 4, 1e-11)
-    if (Number.isNaN(p.v)) return { v: NaN, size: NaN }
+    const [from, to] = [k ? 2 ** (k - 1) : 0, 2 ** k]
+    const p = piece(g, from, to, nested ? 4 : k > 3 ? 32 : 4, nested ? 1e-9 : 1e-11)
+    if (Number.isNaN(p.v)) {
+      // e⁻ˣ²·eˣ has long been 0 where eˣ grows out of range.
+      if (k > 3 && blocks[k - 1] <= 1e-17 * size) return { v, size }
+      // Waves too fine to follow. When their size fades fast enough, the area exists all the same.
+      return Number.isFinite(p.size) && k > 3 && p.size < 0.75 * blocks[k - 1] ? squeezed(g) : bad
+    }
     v += p.v
     size += p.size
     blocks.push(p.size)
+    // Six doublings without shrinking: x, 1/x or a wave that never dies down.
+    if (k >= 12 && blocks.slice(-6).every((b, i, w) => b > 0 && (i === 0 || b >= 0.99 * w[i - 1]))) return bad
     oneSign = Math.abs(p.v) >= p.size * (1 - 1e-9)
     last = Math.sign(p.v)
     // Past 4096 nothing new is expected once three blocks in a row are negligible.
-    if (k >= 12 && blocks.slice(-3).every((b) => b <= 1e-17 * size)) return { v, size }
+    if (k >= (nested ? 6 : 12) && blocks.slice(-3).every((b) => b <= 1e-17 * size)) return { v, size }
   }
   // Powers of x fall by a fixed ratio per block; a ratio near 1 (as for 1/x) means the area never settles.
-  const [x, y, z] = blocks.slice(-3)
-  const ratio = z / y
-  if (!(ratio < 0.95) || Math.abs(ratio - y / x) > 1e-3 || !oneSign) return { v: NaN, size: NaN }
+  const { z, ratio, steady } = fade()
+  if (ratio < 0.75 && z <= 1e-12 * size) return { v, size }
+  if (!(ratio < 0.95) || !steady || !oneSign) return bad
   return { v: v + (last * z * ratio) / (1 - ratio), size }
 }
 
-function piece(f: Fn1, a: number, b: number, panels: number, tol: number): { v: number; size: number } {
-  const bad = { v: NaN, size: NaN }
-  const parts: { a: number; b: number; v: number; e: number; s: number }[] = []
-  const push = (p: number, q: number) => { const [v, e, s] = gk15(f, p, q); parts.push({ a: p, b: q, v, e, s }) }
-  for (let i = 0; i < panels; i++) push(a + ((b - a) * i) / panels, a + ((b - a) * (i + 1)) / panels)
+/** Integral over [0, ∞) by t/(1 − t²), which maps [0, 1) onto it; good to about six digits for fine waves. */
+function squeezed(g: Fn1): { v: number; size: number } {
+  const p = piece((t) => {
+    const d = 1 - t * t
+    const y = g(t / d) * ((1 + t * t) / (d * d))
+    return Number.isNaN(y) && t > 0.999 ? 0 : y
+  }, 0, 1, 4, 1e-11)
+  return p.e <= 1e-6 * Math.max(1, p.size) ? { v: p.sum, size: p.size } : { v: NaN, size: NaN }
+}
+
+interface Part { a: number; b: number; v: number; e: number; s: number; /** Errors of the parts this one was cut from. */ past: number[] }
+
+function piece(f: Fn1, a: number, b: number, panels: number, tol: number): { v: number; size: number; /** The best estimate and its error, even when v was refused. */ sum: number; e: number } {
+  const bad = { v: NaN, size: NaN, sum: NaN, e: NaN }
+  const parts: Part[] = []
+  // Running totals steer the loop; the answer is added up afresh at the end.
+  let [error, all] = [0, 0]
+  const push = (p: number, q: number, past: number[]) => {
+    const [v, e, s] = gk15(f, p, q)
+    parts.push({ a: p, b: q, v, e, s, past })
+    error += e
+    all += s
+  }
+  for (let i = 0; i < panels; i++) push(a + ((b - a) * i) / panels, a + ((b - a) * (i + 1)) / panels, [])
   const total = (k: 'v' | 'e' | 's') => parts.reduce((s, p) => s + p[k], 0)
+  // Any narrower and the outer sample points would round onto the ends, where 1/∛x does not exist.
+  const splits = (p: Part) => p.b - p.a > 4e-13 * Math.max(Math.abs(p.a), Math.abs(p.b))
   for (let iter = 0; iter < 1200; iter++) {
-    if (!Number.isFinite(total('v'))) return bad
+    if (!Number.isFinite(all)) return bad
     // Corners settle quickly; past that point extra halving only chases rounding errors.
-    if (total('e') <= (iter < 80 ? tol : Math.max(tol, 1e-11)) * total('s')) break
+    if (error <= (iter < 80 ? tol : Math.max(tol, 1e-11)) * all) break
     let worst = 0
     for (let i = 1; i < parts.length; i++) if (parts[i].e > parts[worst].e) worst = i
     const p = parts[worst]
+    if (!splits(p)) break
+    // Twenty halvings shrink the error of any area that exists; that of 1/x stays as it was.
+    if (p.past.length >= 30 && p.e >= 0.2 * p.past[p.past.length - 20]) break
     const m = (p.a + p.b) / 2
-    if (m === p.a || m === p.b) break
+    const past = [...p.past, p.e]
     parts.splice(worst, 1)
-    push(p.a, m)
-    push(m, p.b)
+    error -= p.e
+    all -= p.s
+    push(p.a, m, past)
+    push(m, p.b, past)
   }
   const size = total('s')
-  return total('e') <= 1e-6 * size ? { v: total('v'), size } : bad
+  const [sum, e] = [total('v'), total('e')]
+  return { v: e <= 1e-6 * size ? sum : NaN, size, sum, e }
 }
 
 /** Adaptive Gauss–Kronrod. Returns NaN when the integrand is undefined or the error will not settle. */
-export function integrate(f: Fn1, a: number, b: number, tol = 1e-11): number {
+export function integrate(f: Fn1, a: number, b: number, tol = 1e-11, nested = false): number {
   if (a === b) return Number.isFinite(a) ? 0 : NaN
-  if (a > b) return -integrate(f, b, a, tol)
+  if (a > b) return -integrate(f, b, a, tol, nested)
   if (Number.isNaN(a) || Number.isNaN(b)) return NaN
   let sum: { v: number; size: number }[]
   if (!Number.isFinite(a) || !Number.isFinite(b)) {
     const from = Number.isFinite(a) ? a : Number.isFinite(b) ? b : 0
-    sum = [...(b === Infinity ? [tail(f, from, 1)] : []), ...(a === -Infinity ? [tail(f, from, -1)] : [])]
+    sum = [...(b === Infinity ? [tail(f, from, 1, nested)] : []), ...(a === -Infinity ? [tail(f, from, -1, nested)] : [])]
   } else if (b - a <= 64) {
-    sum = [piece(f, a, b, b - a <= 8 ? 4 : 16, tol)]
+    sum = [piece(f, a, b, b - a <= 8 || tol > 1e-12 ? 4 : 16, tol)]
   } else {
     // A wide range can hide a narrow peak between sample points, so look closely around the origin.
     const cuts = [a, b, 0]
     for (let r = 16; r < Math.max(-a, b); r *= 2) cuts.push(r, -r)
     const at = [...new Set(cuts)].filter((c) => c >= a && c <= b).sort((p, q) => p - q)
-    sum = at.slice(1).map((c, i) => piece(f, at[i], c, 32, tol))
+    sum = at.slice(1).map((c, i) => piece(f, at[i], c, nested ? 32 : tol > 1e-12 ? 8 : Math.min(1024, Math.max(32, Math.ceil(c - at[i]))), tol))
   }
   const v = sum.reduce((s, p) => s + p.v, 0)
   // Areas that cancel leave rounding dust behind.
-  return Math.abs(v) <= 1e-14 * sum.reduce((s, p) => s + p.size, 0) ? 0 : v
+  return Math.abs(v) <= (nested ? tol : 1e-14) * sum.reduce((s, p) => s + p.size, 0) ? 0 : v
 }
 
 /** Central difference with one Richardson step; about 10 significant digits on smooth functions. */
