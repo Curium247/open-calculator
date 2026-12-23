@@ -176,6 +176,15 @@ export function solveFor(f: Formula, unknown: string, given: Record<string, stri
     result = checked(eq, unknown, [x], texts, env)
   }
 
+  if (!result.solutions.length) {
+    // Whatever the solver tried fits. The probes reach further, and may know better.
+    const seen = probes.filter((p) => p !== null)
+    if (seen.some((p) => !same(p, 1e-13))) throw new CalcError('NO_SOLUTION', undefined, { name: unknown })
+    if (!seen.length || seen.some((p) => !p.lost)) return { kind: 'any' }
+    // Times a factor too small for the machine, everything looks like 0, but only 0 is.
+    result = checked(eq, unknown, [0], texts, env, [{ key: 'numeric' }])
+  }
+
   const { min, max, open } = limits(target, env.angle)
   const dust = 1e-14 * Math.max(0, ...Object.values(values).map(Math.abs))
   // Beside a root at the limit itself, such as a side of 0, rounding leaves one just above it. Any other tiny answer is real.
