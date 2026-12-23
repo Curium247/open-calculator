@@ -3,9 +3,10 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { MatrixTool } from '@/components/tools/MatrixTool'
 import { ErrorHelper } from '@/components/error-helper/ErrorHelper'
+import { solveFor } from '@/components/formulas/solve'
 import { SolverForm } from '@/components/formulas/SolverForm'
 import { Keypad } from '@/components/scientific/Keypad'
-import { answer, Outcome } from '@/components/scientific/Outcome'
+import { answer, Outcome, present } from '@/components/scientific/Outcome'
 import { FORMULAS } from '@/data/bagrutFormulas'
 import { evaluateLine } from '@/engine/calc'
 import { emptyEnv } from '@/engine/evaluate'
@@ -187,5 +188,42 @@ describe('a pasted number such as 1.5e-7', () => {
     render(<MatrixTool />)
     fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: '1.5e-7' } })
     expect(screen.queryByText(/power of ten/)).toBeNull()
+  })
+})
+
+describe('a large result copied from the app leads back to n', () => {
+  const env = emptyEnv({ angle: 'DEG' })
+  const calc = (a: string, q: string, n: number) => ({ 'geometric-term': `${a}*${q}^(${n}-1)`, 'geometric-sum': `${a}*(${q}^${n}-1)/(${q}-1)` })
+  const find = (id: string, given: Record<string, string>): number[] | string => {
+    try { const a = solveFor(FORMULAS.find((f) => f.id === id)!, 'n', given, env); return a.kind === 'solved' ? a.result.solutions.map((s) => s.value) : a.kind } catch { return 'none' }
+  }
+  /** Every result between 10^7 and 10^12 that is not whole but shown without a decimal point, as text from the code that shows it. */
+  const copies = (['geometric-term', 'geometric-sum'] as const).flatMap((id) => [['1000000', '1.5'], ['50000', '1.5'], ['7', '1.2'], ['50000', '1.2'], ['64', '1.8']].flatMap(([a, q]) => Array.from({ length: 140 }, (_, i) => i + 3).flatMap((n) => {
+    const o = evaluateLine(calc(a, q, n)[id], env).outcome
+    if (o.kind !== 'value' || typeof o.value !== 'number' || Number.isInteger(o.value) || o.value < 1e7 || o.value >= 1e12) return []
+    const res = id === 'geometric-term' ? 'a_n' : 'S_n'
+    const f = solveFor(FORMULAS.find((x) => x.id === id)!, res, { a_1: a, q, n: String(n) }, env)
+    if (f.kind !== 'solved') throw new Error(`no ${res} for n = ${n}`)
+    const [s] = f.result.solutions
+    // The calculator, the answer of the form, and the last step of its working, which has fewer digits.
+    const texts = [answer(evaluateLine(calc(a, q, n)[id], env), format, en)!.plain, present(s.value, s.exact, format).plain, f.result.steps.at(-1)!.latex!.replace(/^.*?=/, '').replace(/\\approx.*/, '')]
+    return [...new Set(texts)].filter((text) => /^\d+$/.test(text)).map((text) => ({ id, given: { a_1: a, q }, res, n, text }))
+  })))
+  it('for every digit count from 8 to 12', () => {
+    expect(new Set(copies.map((c) => c.text.length))).toEqual(new Set([8, 9, 10, 11, 12]))
+    expect(copies.filter((c) => String(find(c.id, { ...c.given, [c.res]: c.text })) !== String(c.n)).map((c) => `${c.id} ${c.text}`)).toEqual([])
+  })
+  it('but one that is 1 or 2 off does not', () => {
+    const moved = copies.filter((_, i) => i % 4 === 0).flatMap((c) => [-2, -1, 1, 2].map((d) => ({ ...c, text: String(Number(c.text) + d) })))
+      // With zeros after the tenth digit it is a number rounded to ten digits, which was accepted before.
+      .filter((c) => !/^\d{10}0+$/.test(c.text))
+    expect(moved.length).toBeGreaterThan(200)
+    expect(moved.filter((c) => find(c.id, { ...c.given, [c.res]: c.text }) !== 'none').map((c) => `${c.id} ${c.text}`)).toEqual([])
+  })
+  it('nor does a whole number beside a whole result', () => {
+    expect(find('arithmetic-term', { a_n: '99999999997', a_1: '997', d: '99999999' })).toEqual([1001])
+    for (const a_n of ['99999999996', '99999999998', '99999999999']) expect(find('arithmetic-term', { a_n, a_1: '997', d: '99999999' })).toBe('none')
+    expect(find('combinations', { C: '13983816', k: '6' })).toEqual([49])
+    for (const C of ['13983815', '13983817']) expect(find('combinations', { C, k: '6' })).toBe('none')
   })
 })
