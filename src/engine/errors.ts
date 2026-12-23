@@ -10,7 +10,7 @@ export const ERROR_CODES = [
 export type ErrorCode = (typeof ERROR_CODES)[number]
 
 export const WARNING_CODES = [
-  'RAD_LOOKS_DEG', 'DEG_LOOKS_RAD', 'PLOT_IN_DEG', 'CALCULUS_IN_DEG', 'EQ_MISSING_SIDE', 'CONSTANT_PLOT', 'PERCENT_OF', 'DOUBLE_EQUALS', 'SLASH_IMPLICIT',
+  'RAD_LOOKS_DEG', 'DEG_LOOKS_RAD', 'PLOT_IN_DEG', 'CALCULUS_IN_DEG', 'EQ_MISSING_SIDE', 'CONSTANT_PLOT', 'PERCENT_OF', 'DOUBLE_EQUALS', 'SLASH_IMPLICIT', 'E_LOOKS_SCI',
 ] as const
 export type WarningCode = (typeof WARNING_CODES)[number]
 
@@ -29,7 +29,7 @@ export interface QuickFix {
 
 export const FIX_KEYS = [
   'addClose', 'removeClose', 'addOpen', 'insertTimes', 'define', 'complex', 'toDeg', 'toRad', 'removeOp',
-  'keepFirst', 'keepLast', 'insertDeg', 'addYEquals', 'singleEquals', 'removeChar', 'groupDenominator', 'fillSlot',
+  'keepFirst', 'keepLast', 'insertDeg', 'addYEquals', 'singleEquals', 'removeChar', 'groupDenominator', 'fillSlot', 'sciNotation',
 ] as const
 export type FixKey = (typeof FIX_KEYS)[number]
 
