@@ -32,7 +32,7 @@ export const sequences: Formula[] = [
     id: 'geometric-infinite', category: 'sequences', levels: ['4', '5'], tags: ['סדרה הנדסית אינסופית'],
     title: b('Infinite geometric series', 'סדרה הנדסית אינסופית מתכנסת'), desc: b('Converges only when |q| < 1.', 'מתכנסת רק כאשר |q| < 1.'),
     equation: 'S = a_1/(1 - q)', latex: 'S_{\\infty}=\\frac{a_1}{1-q},\\quad |q|<1',
-    vars: [fv('S', 'infinite sum', 'הסכום האינסופי'), fv('a_1', 'first term', 'האיבר הראשון', '8'), fv('q', 'common ratio', 'מנת הסדרה', '0.5', { min: -1, max: 1 })],
+    vars: [fv('S', 'infinite sum', 'הסכום האינסופי'), fv('a_1', 'first term', 'האיבר הראשון', '8'), fv('q', 'common ratio', 'מנת הסדרה', '0.5', { min: -1, max: 1, open: true })],
   },
   {
     id: 'recursion', category: 'sequences', levels: ['4', '5'], tags: ['כלל נסיגה'],

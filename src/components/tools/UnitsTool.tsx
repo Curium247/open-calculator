@@ -37,7 +37,7 @@ export function UnitsTool() {
         <button type="button" className="btn btn-ghost btn-icon" aria-label={t.common.copy} onClick={() => copy(out)}><Copy size={16} /></button>
       </div>
       <table className="w-full text-sm"><tbody>
-        {list.filter((x) => x.id !== from.id && x.id !== to.id).map((x) => <tr key={x.id} className="border-b border-line last:border-0"><td className="py-1.5 text-ink-2">{x[lang]}</td><td dir="ltr" className="py-1.5 text-end font-mono">{formatNumber(convert(amount, from, x), 8)} {x.symbol}</td></tr>)}
+        {list.filter((x) => x.id !== from.id && x.id !== to.id).map((x) => <tr key={x.id} className="border-b border-line last:border-0"><td className="py-1.5 text-ink-2">{x[lang]}</td><td className="py-1.5 text-end font-mono"><bdi dir="ltr">{formatNumber(convert(amount, from, x), 8)} {x.symbol}</bdi></td></tr>)}
       </tbody></table>
     </div>
   )

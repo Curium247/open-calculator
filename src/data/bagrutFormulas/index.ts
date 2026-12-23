@@ -2,6 +2,7 @@ import { print } from '@/engine/print'
 import { parse } from '@/engine/parser'
 import { toLatex } from '@/engine/latex'
 import type { Node } from '@/engine/ast'
+import { BINDERS } from '@/engine/names'
 import { algebra } from './algebra'
 import { analytic } from './analytic'
 import { calculus } from './calculus'
@@ -32,11 +33,19 @@ export function formulaTemplate(f: Formula): string {
   const vars = names(f)
   const root = parse(f.equation ?? '', vars).node
   if (!root) return ''
-  const blank = (n: Node): Node => {
-    if (n.type === 'var') return vars.has(n.name) ? { type: 'slot', name: n.name, span: n.span } : n
-    if (n.type === 'bin' || n.type === 'rel') return { ...n, l: blank(n.l), r: blank(n.r) } as Node
-    if ('arg' in n) return { ...n, arg: blank(n.arg) }
-    if (n.type === 'call') return { ...n, args: n.args.map(blank) }
+  const blank = (n: Node, bound = ''): Node => {
+    if (n.type === 'var') return vars.has(n.name) && n.name !== bound ? { type: 'slot', name: n.name, span: n.span } : n
+    if (n.type === 'bin' || n.type === 'rel') return { ...n, l: blank(n.l, bound), r: blank(n.r, bound) } as Node
+    if ('arg' in n) return { ...n, arg: blank(n.arg, bound) }
+    if (n.type === 'call') {
+      // The running variable of a sum or integral stays a letter.
+      const binder = Object.hasOwn(BINDERS, n.fn) ? BINDERS[n.fn] : null
+      const running = binder ? n.args[binder.variable] : null
+      const args = n.args.map((a, i) => (i === binder?.variable ? a : blank(a, i === binder?.body && running?.type === 'var' ? running.name : bound)))
+      // log_a(x) has a place for the base in its log(x, a) form.
+      const sub = n.sub && blank(n.sub, bound)
+      return sub && sub !== n.sub ? { ...n, sub: undefined, args: [...args, sub] } : { ...n, args }
+    }
     return n
   }
   // "S = …" is only useful as something to compute, so insert the right-hand side.
@@ -45,7 +54,8 @@ export function formulaTemplate(f: Formula): string {
 
 /** Case- and niqqud-insensitive search over titles, descriptions, tags and variable names in both languages. */
 export function searchFormulas(list: readonly Formula[], query: string, level: Level | null, category: Category | null): Formula[] {
-  const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f\u0591-\u05c7]/g, '')
+  // Hyphens, the Hebrew maqaf and dashes all count as a space, and curly quotes as straight ones.
+  const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u05be\u2010-\u2015-]/g, ' ').replace(/[\u2018\u2019\u05f3]/g, "'").replace(/[\u201c\u201d\u05f4]/g, '"').replace(/[\u0300-\u036f\u0591-\u05c7]/g, '')
   const words = norm(query).split(/\s+/).filter(Boolean)
   return list.filter((f) => {
     if (level && !f.levels.includes(level)) return false

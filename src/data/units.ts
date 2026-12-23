@@ -14,4 +14,10 @@ export const UNITS: Record<UnitKind, Unit[]> = {
   temperature: [u('c', '°C', 'Celsius', 'צלזיוס', 1, 273.15), u('f', '°F', 'Fahrenheit', 'פרנהייט', 5 / 9, 459.67 * (5 / 9)), u('k', 'K', 'Kelvin', 'קלווין', 1)],
 }
 
-export const convert = (x: number, from: Unit, to: Unit): number => (from.id === to.id ? x : (x * from.factor + (from.offset ?? 0) - (to.offset ?? 0)) / to.factor)
+export function convert(x: number, from: Unit, to: Unit): number {
+  if (from.id === to.id) return x
+  const [a, b] = [x * from.factor + (from.offset ?? 0), to.offset ?? 0]
+  const size = Math.max(from.offset ?? 0, b)
+  // Two offsets that cancel leave rounding dust: 32 °F is 0 °C, not 5.7E-14.
+  return (Math.abs(a - b) < 1e-14 * size ? 0 : a - b) / to.factor
+}

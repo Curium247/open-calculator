@@ -97,6 +97,7 @@ export const en = {
     levels: { '3': '3 Units', '4': '4 Units', '5': '5 Units', ext: 'Extended' }, levelsLong: { '3': '3 Units', '4': '4 Units', '5': '5 Units', ext: 'Extended / college prep' },
     categories: { algebra: 'Algebra', analytic: 'Analytic geometry', trig: 'Trigonometry', sequences: 'Sequences', calculus: 'Calculus', probability: 'Probability & statistics', geometry: 'Geometry', vectors: 'Vectors', complex: 'Complex numbers', custom: 'My formulas' },
     addOwn: 'Add your own', ownTitle: 'Name', ownNote: 'Note', ownEq: 'Formula', ownEqHint: 'For example: E = m*v^2/2', ownTags: 'Tags, separated by commas', ownLevel: 'Level', ownBad: 'The formula has an error. Check the brackets and operators.', ownSaved: 'Formula saved', inserted: 'Fill the highlighted blanks', ownEmpty: 'Formulas you save appear here.',
+    badGiven: 'Check the value of {name}', limits: { above: 'It must be greater than {min}.', atLeast: 'It must be {min} or more.', between: 'It must be between {min} and {max}.', inside: 'It must be greater than {min} and less than {max}.', whole: 'It must be a whole number, {min} or more.' },
   },
   helper: { why: 'Why did I get this?', hide: 'Hide explanation', fix: 'Quick fix', warning: 'Check this', via: 'The problem is in the definition of {name}.' },
   settings: {
