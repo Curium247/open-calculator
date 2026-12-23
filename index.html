@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>Open Calculator</title>
+    <meta name="description" content="Open-source scientific and graphing calculator for high-school math, in English and Hebrew." />
+    <meta name="theme-color" content="#eef1f7" />
+    <link rel="icon" href="%BASE_URL%icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="%BASE_URL%apple-touch-icon.png" />
+    <script>
+      // Runs before first paint, so a saved dark theme or Hebrew layout never flashes past the default.
+      ;(function () {
+        var d = document.documentElement
+        try {
+          var s = (JSON.parse(localStorage.getItem('oc-settings') || '{}').state) || {}
+          var dark = matchMedia('(prefers-color-scheme: dark)').matches
+          var ids = ['light', 'obsidian', 'blueprint', 'notebook', 'nord', 'contrast']
+          d.dataset.theme = ids.indexOf(s.theme) >= 0 ? s.theme : matchMedia('(prefers-contrast: more)').matches ? 'contrast' : dark ? 'obsidian' : 'light'
+          var he = s.lang ? s.lang === 'he' : (navigator.language || '').toLowerCase().indexOf('he') === 0
+          d.lang = he ? 'he' : 'en'
+          d.dir = he ? 'rtl' : 'ltr'
+          if (s.surface) d.dataset.surface = s.surface
+          if (s.density) d.dataset.density = s.density
+          if (s.uiScale) d.style.setProperty('--ui-scale', s.uiScale)
+        } catch (e) { d.dataset.theme = 'light' }
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

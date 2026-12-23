@@ -1,0 +1,134 @@
+@import 'tailwindcss';
+@import './themes/themes.css';
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-sunken: var(--sunken);
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ok: var(--ok);
+  --radius-ctl: var(--r);
+  --radius-card: var(--r-lg);
+  --shadow-card: var(--shadow);
+  --shadow-float: var(--shadow-lg);
+  --font-sans: 'IBM Plex Sans Hebrew', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+@layer base {
+  html { font-size: calc(16px * var(--ui-scale, 1)); -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 0.9375rem; line-height: 1.5; overscroll-behavior: none; }
+  #root { height: 100dvh; }
+  button, [role='button'], select, summary { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  button, a, input, select, textarea { touch-action: manipulation; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  ::selection { background: var(--accent); color: var(--on-accent); }
+  * { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+}
+
+@layer components {
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
+  [data-surface='glass'] .card { background: color-mix(in srgb, var(--surface) 82%, transparent); }
+  .float { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); }
+  [data-surface='glass'] .float { background: color-mix(in srgb, var(--raised) 86%, transparent); backdrop-filter: var(--blur); }
+  [data-surface='glass'] body { background: radial-gradient(60rem 40rem at 85% -10%, var(--accent-soft), transparent), var(--bg); }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-height: var(--ctl); padding: 0 0.8rem;
+    border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); color: var(--ink);
+    font-size: 0.875rem; font-weight: 500; line-height: 1.2; white-space: nowrap; user-select: none;
+    transition: background-color 140ms, border-color 140ms, color 140ms, transform 90ms;
+  }
+  .btn:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--line-2); }
+  .btn:active:not(:disabled) { transform: translateY(1px) scale(0.985); }
+  .btn:disabled { opacity: 0.45; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); border-color: transparent; }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
+  .btn-ghost:hover:not(:disabled) { color: var(--ink); border-color: transparent; }
+  .btn-icon { width: var(--ctl); padding: 0; flex: none; }
+  .btn-sm { min-height: 2rem; padding: 0 0.6rem; font-size: 0.8125rem; }
+  .btn-sm.btn-icon { width: 2rem; padding: 0; }
+  .btn[aria-pressed='true'], .btn[aria-expanded='true'].btn-ghost { background: var(--accent-soft); color: var(--accent); }
+  .btn[aria-pressed='true']:not(.btn-ghost) { border-color: var(--accent); }
+
+  .field {
+    width: 100%; min-height: var(--ctl); padding: 0.3rem 0.65rem; border: 1px solid var(--line-2); border-radius: var(--r);
+    background: var(--surface); color: var(--ink); font-size: 0.9375rem;
+  }
+  .field::placeholder { color: var(--ink-2); opacity: 1; }
+  .field:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+  .field[aria-invalid='true'] { border-color: var(--danger); }
+  .field-math { font-family: var(--font-mono); direction: ltr; text-align: left; }
+  .label { display: block; margin-bottom: 0.25rem; font-size: 0.8125rem; font-weight: 500; color: var(--ink-2); }
+
+  .chip {
+    display: inline-flex; align-items: center; min-height: 1.875rem; padding: 0 0.7rem; border: 1px solid var(--line); border-radius: 999px;
+    background: transparent; color: var(--ink-2); font-size: 0.8125rem; white-space: nowrap; transition: background-color 140ms, color 140ms;
+  }
+  [data-surface='crisp'] .chip { border-radius: var(--r); }
+  .chip:hover { color: var(--ink); background: var(--accent-soft); }
+  .chip[aria-pressed='true'], .chip[aria-selected='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+  /* The squared exercise-book page every equation sits on. */
+  .sheet {
+    background-color: var(--paper);
+    background-image: linear-gradient(var(--rule) 1px, transparent 1px), linear-gradient(90deg, var(--rule) 1px, transparent 1px);
+    background-size: 1.375rem 1.375rem; background-position: 0 -1px;
+  }
+  .sheet-margin { border-inline-start: 2px solid var(--margin); margin-inline-start: 1.75rem; }
+
+  .key {
+    display: flex; align-items: center; justify-content: center; min-width: 0; min-height: var(--key); padding: 0 0.15rem;
+    border: 1px solid var(--line); border-bottom-width: 2px; border-radius: var(--r); background: var(--surface); color: var(--ink);
+    font-size: 1rem; user-select: none; transition: background-color 120ms, transform 80ms, border-color 120ms;
+  }
+  .key:hover { background: var(--accent-soft); border-color: var(--line-2); }
+  .key:active { transform: translateY(1px); border-bottom-width: 1px; background: var(--accent-soft); }
+  .key-num { font-size: 1.3125rem; font-weight: 500; }
+  .key-fn { background: var(--sunken); }
+  .key-op { background: var(--accent-soft); color: var(--accent); font-size: 1.25rem; }
+  .key-go { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .key-go:hover, .key-go:active { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+  .key .katex { font-size: 1.05em; }
+
+  .range { width: 100%; height: 1.5rem; accent-color: var(--accent); direction: ltr; }
+}
+
+/* ------------------------------------------------------------------ maths */
+.math { direction: ltr; unicode-bidi: isolate; }
+.katex { font-size: 1.15em; line-height: 1.25; }
+.math .katex-display { margin: 0; text-align: start; }
+.math .katex-display > .katex { text-align: start; white-space: nowrap; }
+.math .fbox { border-color: var(--accent); border-style: dashed; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
+
+.editable [data-k] { border-radius: 4px; cursor: pointer; transition: background-color 120ms, box-shadow 120ms; }
+.editable [data-k='num'], .editable [data-k='var'], .editable [data-k='fn'], .editable [data-k='slot'] { box-shadow: 0 0 0 0.12em transparent; }
+.editable [data-k]:hover:not(:has([data-k]:hover)) { background: var(--accent-soft); box-shadow: 0 0 0 0.12em var(--accent-soft); }
+.editable [data-k]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.editable [data-k='num'] { touch-action: pan-y; }
+/* KaTeX stacks invisible layout boxes over denominators, exponents and radicands. Let clicks through to the tokens. */
+.editable :is(.vlist, .vlist > span, .vlist-t, .vlist-r, .vlist-s, .pstrut, .hide-tail, .sqrt-sign, svg) { pointer-events: none; }
+.editable [data-k] { pointer-events: auto; }
+.editable .tok-on { background: var(--accent-soft); box-shadow: 0 0 0 0.12em var(--accent-soft), 0 0 0 calc(0.12em + 1.5px) var(--accent) !important; }
+.editable .tok-hl { background: var(--warn-soft); box-shadow: 0 0 0 0.12em var(--warn-soft) !important; }
+.editable .tok-err { color: var(--danger); text-decoration: underline wavy var(--danger) 1.5px; text-underline-offset: 0.3em; background: var(--danger-soft); }
+.editable .tok-warn { background: var(--warn-soft); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+[data-motion='off'] *, [data-motion='off'] ::before, [data-motion='off'] ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

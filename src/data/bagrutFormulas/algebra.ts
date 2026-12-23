@@ -1,0 +1,100 @@
+import { b, fv, type Formula } from './types'
+
+export const algebra: Formula[] = [
+  {
+    id: 'linear-equation', category: 'algebra', levels: ['3', '4', '5'],
+    title: b('Linear equation', 'משוואה ממעלה ראשונה'), desc: b('One unknown, one solution when a ≠ 0.', 'נעלם אחד; פתרון יחיד כאשר a ≠ 0.'),
+    equation: 'a x + b = c', insert: '{a}x + {b} = {c}',
+    vars: [fv('a', 'coefficient of x', 'המקדם של x', '2'), fv('x', 'unknown', 'הנעלם', '5'), fv('b', 'constant term', 'האיבר החופשי', '3'), fv('c', 'right-hand side', 'אגף ימין', '13')],
+    graph: { exprs: ['y = a*x + b', 'y = c'], sliders: { a: [2, -5, 5, 0.1], b: [3, -10, 10, 0.5], c: [7, -10, 10, 0.5] } },
+  },
+  {
+    id: 'quadratic-formula', category: 'algebra', levels: ['3', '4', '5'],
+    title: b('Quadratic formula', 'נוסחת השורשים'), desc: b('Solutions of ax² + bx + c = 0 for a ≠ 0.', 'פתרונות המשוואה ax² + bx + c = 0 כאשר a ≠ 0.'),
+    latex: 'x_{1,2}=\\frac{-b\\pm\\sqrt{b^{2}-4ac}}{2a}', equation: 'a x^2 + b x + c = 0', insert: '{a}x^2 + {b}x + {c} = 0',
+    vars: [fv('a', 'coefficient of x²', 'המקדם של x²', '1'), fv('b', 'coefficient of x', 'המקדם של x', '-5'), fv('c', 'constant term', 'האיבר החופשי', '6'), fv('x', 'unknown', 'הנעלם', '2')],
+    graph: { exprs: ['y = a*x^2 + b*x + c'], sliders: { a: [1, -5, 5, 0.1], b: [-5, -10, 10, 0.5], c: [6, -10, 10, 0.5] } },
+    tags: ['roots', 'parabola', 'פרבולה'],
+  },
+  {
+    id: 'discriminant', category: 'algebra', levels: ['3', '4', '5'],
+    title: b('Discriminant', 'דיסקרימיננטה'), desc: b('Δ > 0: two real roots. Δ = 0: one. Δ < 0: none.', 'Δ > 0: שני פתרונות ממשיים. Δ = 0: פתרון אחד. Δ < 0: אין פתרון ממשי.'),
+    equation: 'Δ = b^2 - 4a c',
+    vars: [fv('Δ', 'discriminant', 'דיסקרימיננטה'), fv('b', 'coefficient of x', 'המקדם של x', '5'), fv('a', 'coefficient of x²', 'המקדם של x²', '1'), fv('c', 'constant term', 'האיבר החופשי', '4')],
+    graph: { exprs: ['y = a*x^2 + b*x + c'], sliders: { a: [1, -5, 5, 0.1], b: [2, -10, 10, 0.5], c: [1, -10, 10, 0.5] } },
+  },
+  {
+    id: 'vieta-sum', category: 'algebra', levels: ['4', '5'],
+    title: b("Vieta: sum of roots", 'נוסחאות וייטה: סכום השורשים'), desc: b('For ax² + bx + c = 0.', 'עבור המשוואה ax² + bx + c = 0.'),
+    equation: 'x_1 + x_2 = -b/a',
+    vars: [fv('x_1', 'first root', 'שורש ראשון', '2'), fv('x_2', 'second root', 'שורש שני', '3'), fv('b', 'coefficient of x', 'המקדם של x', '-5'), fv('a', 'coefficient of x²', 'המקדם של x²', '1')],
+  },
+  {
+    id: 'vieta-product', category: 'algebra', levels: ['4', '5'],
+    title: b('Vieta: product of roots', 'נוסחאות וייטה: מכפלת השורשים'), desc: b('For ax² + bx + c = 0.', 'עבור המשוואה ax² + bx + c = 0.'),
+    equation: 'x_1 x_2 = c/a',
+    vars: [fv('x_1', 'first root', 'שורש ראשון', '2'), fv('x_2', 'second root', 'שורש שני', '3'), fv('c', 'constant term', 'האיבר החופשי', '6'), fv('a', 'coefficient of x²', 'המקדם של x²', '1')],
+  },
+  {
+    id: 'vertex-form', category: 'algebra', levels: ['3', '4', '5'],
+    title: b('Parabola in vertex form', 'פרבולה בצורה קודקודית'), desc: b('Vertex at (h, k); opens upward when a > 0.', 'קודקוד בנקודה (h, k); פתוחה כלפי מעלה כאשר a > 0.'),
+    equation: 'y = a(x - h)^2 + k', insert: 'y = {a}(x - {h})^2 + {k}',
+    vars: [fv('y', 'height', 'ערך הפונקציה'), fv('a', 'stretch', 'מקדם המתיחה', '2'), fv('x', 'input', 'שיעור x', '4'), fv('h', 'vertex x', 'שיעור x של הקודקוד', '1'), fv('k', 'vertex y', 'שיעור y של הקודקוד', '-3')],
+    graph: { exprs: ['y = a*(x - h)^2 + k'], sliders: { a: [1, -5, 5, 0.1], h: [1, -8, 8, 0.1], k: [-2, -8, 8, 0.1] } },
+  },
+  {
+    id: 'vertex-x', category: 'algebra', levels: ['3', '4', '5'],
+    title: b('Vertex of a parabola', 'שיעור x של הקודקוד'), desc: b('Axis of symmetry of y = ax² + bx + c.', 'ציר הסימטריה של y = ax² + bx + c.'),
+    equation: 'x_v = -b/(2a)',
+    vars: [fv('x_v', 'vertex x', 'שיעור x של הקודקוד'), fv('b', 'coefficient of x', 'המקדם של x', '-6'), fv('a', 'coefficient of x²', 'המקדם של x²', '1')],
+  },
+  {
+    id: 'square-sum', category: 'algebra', levels: ['3', '4', '5'],
+    title: b('Square of a sum', 'נוסחת כפל מקוצר: ריבוע סכום'), desc: b('Factoring identity, true for all a and b.', 'זהות הנכונה לכל a ו־b.'),
+    latex: '(a+b)^{2}=a^{2}+2ab+b^{2}', insert: '({a}+{b})^2 = {a}^2 + 2*{a}*{b} + {b}^2',
+    vars: [fv('a', 'first term', 'איבר ראשון'), fv('b', 'second term', 'איבר שני')], tags: ['factoring', 'פירוק לגורמים'],
+  },
+  {
+    id: 'square-difference', category: 'algebra', levels: ['3', '4', '5'],
+    title: b('Square of a difference', 'נוסחת כפל מקוצר: ריבוע הפרש'), desc: b('Factoring identity, true for all a and b.', 'זהות הנכונה לכל a ו־b.'),
+    latex: '(a-b)^{2}=a^{2}-2ab+b^{2}', insert: '({a}-{b})^2 = {a}^2 - 2*{a}*{b} + {b}^2',
+    vars: [fv('a', 'first term', 'איבר ראשון'), fv('b', 'second term', 'איבר שני')], tags: ['factoring'],
+  },
+  {
+    id: 'difference-squares', category: 'algebra', levels: ['3', '4', '5'],
+    title: b('Difference of squares', 'הפרש ריבועים'), desc: b('Turns a difference into a product.', 'הופך הפרש למכפלה.'),
+    latex: 'a^{2}-b^{2}=(a-b)(a+b)', insert: '{a}^2 - {b}^2 = ({a}-{b})*({a}+{b})',
+    vars: [fv('a', 'first term', 'איבר ראשון'), fv('b', 'second term', 'איבר שני')], tags: ['factoring', 'פירוק לגורמים'],
+  },
+  {
+    id: 'cubes', category: 'algebra', levels: ['5', 'ext'],
+    title: b('Sum and difference of cubes', 'סכום והפרש קוביות'), desc: b('The quadratic factor has no real roots.', 'לגורם הריבועי אין שורשים ממשיים.'),
+    latex: 'a^{3}\\pm b^{3}=(a\\pm b)(a^{2}\\mp ab+b^{2})', insert: '{a}^3 + {b}^3 = ({a}+{b})*({a}^2 - {a}*{b} + {b}^2)',
+    vars: [fv('a', 'first term', 'איבר ראשון'), fv('b', 'second term', 'איבר שני')],
+  },
+  {
+    id: 'percent-change', category: 'algebra', levels: ['3', '4', '5'],
+    title: b('Percentage change', 'שינוי באחוזים'), desc: b('Use a negative p for a decrease.', 'להפחתה הציבו p שלילי.'),
+    equation: 'N = A (1 + p/100)',
+    vars: [fv('N', 'new amount', 'הכמות החדשה'), fv('A', 'original amount', 'הכמות המקורית', '250'), fv('p', 'percent change', 'אחוז השינוי', '12')], tags: ['אחוזים'],
+  },
+  {
+    id: 'growth-decay', category: 'algebra', levels: ['3', '4', '5'],
+    title: b('Exponential growth and decay', 'גדילה ודעיכה מעריכית'), desc: b('q > 1 grows, 0 < q < 1 decays.', 'q > 1 גדילה, 0 < q < 1 דעיכה.'),
+    equation: 'M_t = M_0 q^t',
+    vars: [fv('M_t', 'amount after time t', 'הכמות לאחר זמן t'), fv('M_0', 'initial amount', 'הכמות ההתחלתית', '500'), fv('q', 'factor per time unit', 'קצב הגידול ליחידת זמן', '1.2', { min: 0 }), fv('t', 'time', 'זמן', '3')],
+    graph: { exprs: ['y = M*q^x'], sliders: { M: [2, 0.5, 10, 0.1], q: [1.4, 0.2, 3, 0.05] } }, tags: ['גדילה', 'דעיכה', 'half-life'],
+  },
+  {
+    id: 'log-laws', category: 'algebra', levels: ['4', '5'],
+    title: b('Logarithm of a product', 'לוגריתם של מכפלה'), desc: b('For positive x, y and a base b > 0, b ≠ 1.', 'עבור x, y חיוביים ובסיס b > 0, b ≠ 1.'),
+    latex: '\\log_{b}(xy)=\\log_{b}x+\\log_{b}y', insert: 'log({x}*{y}, {b})', vars: [fv('b', 'base', 'בסיס'), fv('x', 'first factor', 'גורם ראשון'), fv('y', 'second factor', 'גורם שני')],
+  },
+  {
+    id: 'change-of-base', category: 'algebra', levels: ['4', '5'],
+    title: b('Definition of the logarithm', 'הגדרת הלוגריתם'), desc: b('log to base b of x is the power that turns b into x.', 'לוגריתם של x בבסיס b הוא המעריך שבו מעלים את b כדי לקבל x.'),
+    latex: 'y=\\log_{b}x\\iff b^{y}=x', equation: 'x = b^y',
+    vars: [fv('x', 'argument', 'הארגומנט'), fv('b', 'base', 'הבסיס', '2', { min: 0 }), fv('y', 'logarithm', 'הלוגריתם', '5')],
+    graph: { exprs: ['y = b^x', 'y = log(x, b)', 'y = x'], sliders: { b: [2, 1.1, 5, 0.1] } },
+  },
+]

@@ -1,0 +1,207 @@
+import { bin, call, neg, num, unparen, v, walk, type Node, type RelNode } from './ast'
+import { CalcError } from './errors'
+import { evalExact, evaluate, type Env, type Value } from './evaluate'
+import * as X from './exact'
+import type { Exact } from './exact'
+import { nameLatex, toLatex } from './latex'
+import { findRoots, snap, toRad } from './numeric'
+import { compile } from './compile'
+import { parse } from './parser'
+import { show } from './present'
+import { solveEquation, polynomial, numericScope } from './solver'
+import type { Step } from './steps'
+import { simplify, substitute } from './symbolic'
+
+export interface Domain { min?: number; max?: number; integer?: boolean; angle?: boolean; acute?: boolean }
+export interface FormulaSolution { value: number; exact: Exact | null }
+export interface FormulaResult { solutions: FormulaSolution[]; steps: Step[] }
+
+const count = (n: Node, name: string): number => {
+  let c = 0
+  walk(n, (x) => { if (x.type === 'var' && x.name === name) c++ })
+  return c
+}
+
+/** One algebra move: what was done, and the possible right-hand sides afterwards. */
+interface Move { key: Step['key']; params?: Record<string, string>; next: Node; sides: Node[] }
+
+const paren = (n: Node): Node => (n.type === 'bin' || n.type === 'neg' ? { type: 'paren', arg: n, closed: true, span: n.span } : n)
+
+/** Undoes the outermost operation around the unknown. */
+function invert(t: Node, o: Node, name: string, half: Node): Move | null {
+  const has = (n: Node) => count(n, name) > 0
+  const lx = (n: Node) => toLatex(n)
+  switch (t.type) {
+    case 'paren': case 'pos': return invert(t.arg, o, name, half)
+    case 'neg': return { key: 'negateBoth', next: t.arg, sides: [neg(paren(o))] }
+    case 'abs': return { key: 'takeRootPm', next: t.arg, sides: [o, neg(paren(o))] }
+    case 'bin': {
+      const inL = has(t.l)
+      const c = inL ? t.r : t.l
+      const next = inL ? t.l : t.r
+      const p = { value: lx(c) }
+      switch (t.op) {
+        case '+': return { key: 'subtractBoth', params: p, next, sides: [bin('-', o, paren(c))] }
+        case '-': return inL ? { key: 'addBoth', params: p, next, sides: [bin('+', o, c)] } : { key: 'isolate', next, sides: [bin('-', c, paren(o))] }
+        case '*': return { key: 'divideBoth', params: p, next, sides: [bin('/', o, c)] }
+        case '/': return inL ? { key: 'multiplyBoth', params: p, next, sides: [bin('*', paren(o), paren(c))] } : { key: 'reciprocal', next, sides: [bin('/', c, o)] }
+        case '^': {
+          if (!inL) {
+            const b = unparen(c)
+            return { key: 'takeLog', next, sides: [b.type === 'var' && b.name === 'e' ? call('ln', o) : bin('/', call('ln', o), call('ln', c))] }
+          }
+          const k = unparen(c)
+          if (k.type === 'num' && k.value === 2) return { key: 'takeRootPm', next, sides: [call('sqrt', o), neg(call('sqrt', o))] }
+          if (k.type === 'num' && k.value % 2 === 0) return { key: 'takeRootPm', next, sides: [call('root', o, c), neg(call('root', o, c))] }
+          return { key: 'takeRoot', next, sides: [call('root', o, c)] }
+        }
+        default: return null
+      }
+    }
+    case 'call': {
+      const [a] = t.args
+      if (t.args.length > 1 || (t.sub && has(t.sub))) return null
+      switch (t.fn) {
+        case 'sqrt': return { key: 'squareBoth', next: a, sides: [bin('^', paren(o), num(2))] }
+        case 'sin': return { key: 'inverseTrig', next: a, sides: [call('arcsin', o), bin('-', half, call('arcsin', o))] }
+        case 'cos': return { key: 'inverseTrig', next: a, sides: [call('arccos', o)] }
+        case 'tan': return { key: 'inverseTrig', next: a, sides: [call('arctan', o), bin('+', half, call('arctan', o))] }
+        case 'ln': return { key: 'exponentiate', next: a, sides: [bin('^', v('e'), o)] }
+        case 'log': return { key: 'exponentiate', next: a, sides: [bin('^', t.sub ?? num(10), o)] }
+        default: return null
+      }
+    }
+    default: return null
+  }
+}
+
+/**
+ * Solves a formula for any one of its variables. When the unknown appears once we
+ * rearrange symbolically and keep every move as a worked step; otherwise we fall back
+ * to the quadratic solver, then to a numeric search inside the variable's domain.
+ */
+export function solveFormula(equation: string, unknown: string, given: Record<string, string>, domain: Domain, env: Env): FormulaResult {
+  const names = new Set([unknown, ...Object.keys(given)])
+  const parsed = parse(equation, names)
+  if (parsed.node?.type !== 'rel') throw new CalcError('SYNTAX', undefined, { token: equation })
+  const eq = parsed.node
+
+  const inner: Env = { ...env, vars: {}, exact: {}, broken: {} }
+  const nodes: Record<string, Node> = {}
+  for (const [name, src] of Object.entries(given)) {
+    const p = parse(src, new Set(Object.keys(env.vars)))
+    if (!p.node || p.diagnostics.some((d) => d.severity === 'error')) throw new CalcError('EMPTY', undefined, { name })
+    const val: Value = evaluate(p.node, env)
+    if (typeof val !== 'number') throw new CalcError('NOT_A_NUMBER', undefined, { token: name })
+    inner.vars[name] = val
+    const ex = evalExact(p.node, env)
+    if (ex) inner.exact[name] = ex
+    nodes[name] = p.node
+  }
+
+  const steps: Step[] = [{ key: 'formula', latex: toLatex(eq) }]
+  const substituted = Object.entries(nodes).reduce<Node>((n, [name, by]) => substitute(n, name, by), eq) as RelNode
+  const uName = nameLatex(unknown)
+  const half = env.angle === 'RAD' ? v('π') : num(env.angle === 'DEG' ? 180 : 200)
+  const occurs = count(eq.l, unknown) + count(eq.r, unknown)
+  let found: FormulaSolution[] = []
+
+  /** Largest sensible angle in a triangle, in the current unit. */
+  const top = domain.acute ? Math.PI / 2 / toRad[env.angle] : domain.angle ? Math.PI / toRad[env.angle] : null
+  const accept = (s: FormulaSolution): boolean => {
+    if (!Number.isFinite(s.value)) return false
+    const full = top
+    const lo = domain.min ?? (full !== null ? 0 : -Infinity)
+    const hi = domain.max ?? (full !== null ? full : Infinity)
+    if (s.value < lo - 1e-12 || s.value > hi + 1e-12 || (full !== null && (s.value <= 1e-12 || s.value >= full - 1e-12))) return false
+    if (domain.integer && Math.abs(s.value - Math.round(s.value)) > 1e-7) return false
+    try {
+      const at: Env = { ...inner, vars: { ...inner.vars, [unknown]: s.value } }
+      const [l, r] = [evaluate(eq.l, at), evaluate(eq.r, at)] as number[]
+      return Math.abs(l - r) <= 1e-7 * Math.max(1, Math.abs(l), Math.abs(r))
+    } catch { return false }
+  }
+  const push = (s: FormulaSolution) => {
+    if (domain.integer) s = { value: Math.round(s.value), exact: X.rational(Math.round(s.value)) }
+    if (!found.some((f) => Math.abs(f.value - s.value) < 1e-9 * Math.max(1, Math.abs(s.value)))) found.push(s)
+  }
+
+  let rejected = 0
+  if (occurs === 1) {
+    let [t, sides] = count(eq.l, unknown) ? [unparen(eq.l), [eq.r]] : [unparen(eq.r), [eq.l]]
+    const moves: Step[] = []
+    let ok = true
+    while (!(t.type === 'var' && t.name === unknown)) {
+      const outs = sides.map((o) => invert(t, o, unknown, half))
+      const first = outs[0]
+      if (!first) { ok = false; break }
+      const nextSides = outs.flatMap((m) => m!.sides.map(simplify))
+      t = unparen(first.next)
+      sides = nextSides.slice(0, 4)
+      // Both ± branches print the same up to sign, so show the first to keep steps short.
+      const pm = first.key === 'takeRootPm' ? '\\pm ' : ''
+      moves.push({ key: first.key, params: first.params, latex: `${toLatex(t)}=${pm}${toLatex(sides[0])}` })
+    }
+    if (ok) {
+      steps.push(...moves)
+      if (Object.keys(nodes).length) {
+        const sub = sides.map((s) => Object.entries(nodes).reduce<Node>((n, [name, by]) => substitute(n, name, by), s))
+        steps.push({ key: 'substitute', latex: `${uName}=${toLatex(sub[0])}` })
+      }
+      for (const s of sides) {
+        try {
+          const val = evaluate(s, inner)
+          if (typeof val !== 'number') continue
+          const cand = { value: val, exact: evalExact(s, inner) }
+          if (accept(cand)) push(cand)
+          else rejected++
+        } catch (e) {
+          if (!(e instanceof CalcError)) throw e
+          if (sides.length === 1) throw new CalcError(e.code, { start: 0, end: 0 }, e.params)
+        }
+      }
+    }
+  }
+
+  if (!found.length && occurs > 1) {
+    steps.push({ key: 'substitute', latex: toLatex(substituted) })
+    if (polynomial(bin('-', eq.l, eq.r), unknown, inner)) {
+      const r = solveEquation(eq, unknown, inner)
+      steps.push(...r.steps.slice(1))
+      for (const s of r.solutions) if (typeof s.value === 'number') { if (accept(s as FormulaSolution)) push(s as FormulaSolution); else rejected++ }
+    }
+  }
+  if (!found.length) {
+    // Last resort: scan the domain. Integer unknowns (a term number, say) are simply tried in turn.
+    const f = compile(bin('-', eq.l, eq.r), env.angle)
+    const scope = numericScope(inner)
+    const g = (t: number) => { scope[unknown] = t; return f(scope) }
+    const candidates: number[] = []
+    if (domain.integer) {
+      for (let k = Math.max(0, domain.min ?? 0); k <= 5000 && candidates.length < 4; k++) if (Math.abs(g(k)) < 1e-7) candidates.push(k)
+    } else {
+      const high = top ?? domain.max ?? 1000
+      const low = top !== null ? 0 : (domain.min ?? -1000)
+      for (const [a, b] of [[Math.max(low, -10), Math.min(high, 10)], [low, high]]) candidates.push(...findRoots(g, a, b, 4000))
+    }
+    const hits = candidates.map((c) => snap(c, 1e-9)).filter((c) => accept({ value: c, exact: null }))
+    if (hits.length) {
+      steps.push({ key: 'numeric' })
+      hits.forEach((h) => push({ value: h, exact: Number.isInteger(h) ? X.rational(h) : null }))
+    }
+  }
+
+  found = found.sort((a, b) => a.value - b.value).slice(0, 6)
+  if (domain.angle && found.length === 2) steps.push({ key: 'supplement' })
+  if (rejected && found.length) steps.push({ key: 'rejected' })
+  if (!found.length) throw new CalcError('NO_SOLUTION', undefined, { name: unknown })
+  const unit = top !== null && env.angle === 'DEG' ? '^{\\circ}' : ''
+  steps.push({
+    key: 'result',
+    latex: found.map((s) => {
+      const [e, d] = [show(s.value, s.exact, { digits: 8, exact: true }).latex, show(s.value, null, { digits: 6, exact: false }).latex]
+      return `${uName.trim()}=${e}${unit}${e !== d && s.exact && !X.isInteger(s.exact) ? `\\approx ${d}${unit}` : ''}`
+    }).join('\\;\\lor\\;'),
+  })
+  return { solutions: found, steps }
+}
