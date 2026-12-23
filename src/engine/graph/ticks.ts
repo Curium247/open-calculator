@@ -15,8 +15,12 @@ export function decimalTicks(unitsPerPixel: number, gap = 84): Ticks {
     label: (v) => {
       if (Math.abs(v) < major * 1e-6) return '0'
       const a = Math.abs(v)
-      const s = a >= 1e6 || a < 1e-4 ? v.toExponential(2).replace(/\.?0+e/, 'e').replace('e+', 'e') : v.toFixed(Math.min(12, places))
-      return s.replace('-', '−')
+      const plain = v.toFixed(Math.min(12, places))
+      if (a < 1e6 && a >= 1e-4) return plain.replace('-', '−')
+      // Enough digits to tell neighbouring ticks apart, however far from the origin.
+      const digits = Math.min(15, Math.max(0, Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(major) + 1e-9)))
+      const s = v.toExponential(digits).replace(/(\.\d*?)0+e/, '$1e').replace('.e', 'e').replace('e+', 'e')
+      return (plain.length < s.length && places <= 12 ? plain : s).replaceAll('-', '−')
     },
   }
 }

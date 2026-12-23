@@ -1,22 +1,11 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { formatNumber } from '@/engine/format'
-import { binomCdf, binomPdf, normalCdf, normalPdf } from '@/engine/numeric'
+import { binomCdf, normalCdf } from '@/engine/numeric'
 import { fmt, useT } from '@/i18n'
-import { HOME, useGraph, type StatsState } from '@/store/graph'
+import { useGraph, type StatsState } from '@/store/graph'
 import { NumberField } from '../common/NumberField'
 import { Segmented } from '../common/Segmented'
 import { Tex } from '../common/Tex'
-
-/** Frames the whole distribution; the y axis needs its own scale because densities are tiny. */
-function frame(s: StatsState): void {
-  const g = useGraph.getState()
-  if (s.mode === 'off') { g.setOption({ lockAspect: true }); g.setView(HOME); return }
-  g.setOption({ lockAspect: false })
-  if (s.mode === 'normal') { const top = normalPdf(s.mu, s.mu, s.sigma); g.fit(s.mu - 4.4 * s.sigma, s.mu + 4.4 * s.sigma, -0.14 * top, 1.18 * top) } else {
-    const top = Math.max(...Array.from({ length: s.n + 1 }, (_, k) => binomPdf(s.n, s.p, k)))
-    g.fit(-1.2, s.n + 1.2, -0.14 * top, 1.2 * top)
-  }
-}
 
 export function StatsPanel() {
   const t = useT()
@@ -24,7 +13,9 @@ export function StatsPanel() {
   const { setStats } = useGraph.getState()
   const set = (p: Partial<StatsState>) => setStats(p)
   // Reframe when the shape changes, not while the shaded bounds are being dragged.
-  useEffect(() => { if (s.mode !== 'off') frame(useGraph.getState().stats) }, [s.mode, s.mu, s.sigma, s.n, s.p])
+  // Nor on opening this tab, which would throw away the current zoom.
+  const opened = useRef(false)
+  useEffect(() => { if (opened.current && s.mode !== 'off') useGraph.getState().home(); opened.current = true }, [s.mode, s.mu, s.sigma, s.n, s.p])
 
   const p = s.mode === 'normal' ? normalCdf(s.lo, s.hi, s.mu, s.sigma) : Math.max(0, binomCdf(s.n, s.p, s.kHi) - (s.kLo > 0 ? binomCdf(s.n, s.p, s.kLo - 1) : 0))
   const pct = `${formatNumber(p * 100, 5)}%`
@@ -32,7 +23,7 @@ export function StatsPanel() {
   const whole = (v: number) => Number.isInteger(v) && v >= 0
   return (
     <div className="flex flex-col gap-3 p-3">
-      <Segmented wide label={t.graph.stats} value={s.mode} onChange={(mode) => { set({ mode }); if (mode === 'off') frame({ ...s, mode }) }} options={[{ value: 'off', label: t.stats.off }, { value: 'normal', label: t.stats.normal }, { value: 'binomial', label: t.stats.binomial }]} />
+      <Segmented wide label={t.graph.stats} value={s.mode} onChange={(mode) => set({ mode })} options={[{ value: 'off', label: t.stats.off }, { value: 'normal', label: t.stats.normal }, { value: 'binomial', label: t.stats.binomial }]} />
       {s.mode === 'off' && <p className="text-sm text-ink-2">{t.stats.note}</p>}
       {s.mode === 'normal' && (
         <>
