@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { SolverForm } from '@/components/formulas/SolverForm'
 import { answer, Outcome } from '@/components/scientific/Outcome'
+import { FORMULAS } from '@/data/bagrutFormulas'
 import { evaluateLine } from '@/engine/calc'
 import { emptyEnv } from '@/engine/evaluate'
 import type { AngleMode } from '@/engine/exact'
@@ -109,5 +111,29 @@ describe('no solution after a search', () => {
   it.each(['x=x+1', 'x^2=-1'])('says nothing of the kind when it is certain: %s', (src) => {
     render(<Outcome line={line(src)} />)
     expect(screen.queryByText(/Searched/)).toBeNull()
+  })
+})
+
+describe('a formula that every value fits', () => {
+  const show = (id: string, unknown: string, given: string[]) => {
+    const { container } = render(<SolverForm f={FORMULAS.find((f) => f.id === id)!} unknown={unknown} onUnknown={() => {}} />)
+    container.querySelectorAll('input').forEach((el, i) => fireEvent.change(el, { target: { value: given[i] } }))
+    return container
+  }
+  it.each([
+    ['growth-decay', 'q', ['0', '0', '5']], ['geometric-term', 'n', ['0', '0', '5']], ['geometric-sum', 'n', ['0', '0', '60']], ['linear-equation', 'x', ['0', '3', '3']],
+  ])('says so once and shows no empty answer: %s for %s', (id, unknown, given) => {
+    const box = show(id, unknown, given)
+    expect(screen.getAllByText(/True for every value|Both sides are always equal/)).toHaveLength(1)
+    expect(box.querySelector('.text-xl')).toBeNull()
+  })
+  it.each([['growth-decay', 't', ['0', '2', '1E9']], ['combinations', 'n', ['0', '1E9']]])('is not claimed because the values tried are too small: %s for %s', (id, unknown, given) => {
+    show(id, unknown, given)
+    expect(screen.getByRole('alert').textContent).toContain('No solution fits')
+  })
+  it('is not claimed when only 0 fits, times a power too small to hold', () => {
+    const box = show('growth-decay', 'M_0', ['0', '1E-200', '60'])
+    expect(box.querySelector('.text-xl')!.textContent).toMatch(/=0/)
+    expect(screen.queryByText(/every/)).toBeNull()
   })
 })
