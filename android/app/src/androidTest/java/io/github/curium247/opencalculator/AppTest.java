@@ -4,6 +4,7 @@ import static androidx.test.espresso.intent.Intents.intending;
 import static androidx.test.espresso.intent.matcher.IntentMatchers.hasAction;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
@@ -31,6 +32,7 @@ import java.nio.file.Files;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -42,6 +44,8 @@ public class AppTest {
 
     private final Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     private ActivityScenario<MainActivity> app;
+    /** Set by a test that runs the activity itself, without a scenario. */
+    private MainActivity bare;
 
     @Before
     public void start() {
@@ -56,6 +60,7 @@ public class AppTest {
     @After
     public void stop() {
         if (app != null) app.close();
+        if (bare != null) onPage(Activity::finish);
     }
 
     @Test
@@ -109,16 +114,31 @@ public class AppTest {
         picture("shared-graph");
     }
 
+    /**
+     * Without ActivityScenario, which recognises an activity by its intent and so loses this one:
+     * dropping the link from the intent is just what MainActivity does when it is restored.
+     */
     @Test
     public void doesNotReplayALinkWhenRestored() {
         app.close();
-        launch(new Intent(Intent.ACTION_VIEW, link("y = x^2 - 3"), context, MainActivity.class));
+        app = null;
+        Intent link = new Intent(Intent.ACTION_VIEW, link("y = x^2 - 3"), context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        MainActivity first = shown(() -> context.startActivity(link));
+        bare = first;
         until("(localStorage.getItem('oc-graph') || '').includes('y = x^2 - 3')");
-        js("localStorage.setItem('oc-graph', localStorage.getItem('oc-graph').replace('y = x^2 - 3', 'y = 5x'))");
-        app.recreate();
-        until("!!document.querySelector('canvas[role=application]')");
-        SystemClock.sleep(1500);
-        assertEquals("true", js("localStorage.getItem('oc-graph').includes('y = 5x') && !localStorage.getItem('oc-graph').includes('x^2 - 3')"));
+        until("!!document.getElementById('graph-input')");
+        // Opening the link again would replace the whole graph, and this line with it.
+        js("(() => { const i = document.getElementById('graph-input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'y = 5x'); i.dispatchEvent(new Event('input', { bubbles: true })) })()");
+        js("document.getElementById('graph-input').form.requestSubmit()");
+        until("localStorage.getItem('oc-graph').includes('y = 5x')");
+        js("window.beforeRestore = 1");
+
+        bare = shown(first::recreate);
+        assertNotSame(first, bare);
+        until("!window.beforeRestore && !!document.querySelector('canvas[role=application]')");
+        // Time for a link to arrive, if one were on its way.
+        SystemClock.sleep(4000);
+        assertEquals("true", js("(() => { const lines = JSON.parse(localStorage.getItem('oc-graph')).state.items.map((i) => i.src); return lines.length === 2 && lines[1] === 'y = 5x' })()"));
     }
 
     @Test
@@ -206,6 +226,25 @@ public class AppTest {
         }
     }
 
+    /** Does something on the main thread that brings up the app, and returns the activity that appears. */
+    private static MainActivity shown(Runnable start) {
+        Instrumentation device = InstrumentationRegistry.getInstrumentation();
+        Instrumentation.ActivityMonitor monitor = device.addMonitor(MainActivity.class.getName(), null, false);
+        try {
+            device.runOnMainSync(start);
+            Activity activity = monitor.waitForActivityWithTimeout(60_000);
+            if (activity == null) throw new AssertionError("The app never came up");
+            return (MainActivity) activity;
+        } finally {
+            device.removeMonitor(monitor);
+        }
+    }
+
+    private void onPage(Consumer<MainActivity> run) {
+        if (bare == null) app.onActivity(run::accept);
+        else InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> run.accept(bare));
+    }
+
     private void press(String label) {
         until("!!(" + button(label) + ")");
         js("(" + button(label) + ").click()");
@@ -231,7 +270,7 @@ public class AppTest {
     private String js(String code) {
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<String> out = new AtomicReference<>();
-        app.onActivity((a) -> a.getBridge().getWebView().evaluateJavascript(code, (r) -> { out.set(r); done.countDown(); }));
+        onPage((a) -> a.getBridge().getWebView().evaluateJavascript(code, (r) -> { out.set(r); done.countDown(); }));
         try {
             if (!done.await(30, TimeUnit.SECONDS)) throw new AssertionError("The page did not answer: " + code);
         } catch (InterruptedException e) {

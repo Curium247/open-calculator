@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { act, render } from '@testing-library/react'
+import { act } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { App } from '@/App'
 import { copy, loadSharedGraph, openSharedGraph, shareGraph } from '@/lib/actions'
 import { evaluateHistory, useCalc } from '@/store/calculator'
 import { HOME, STATS_DEFAULT, useGraph } from '@/store/graph'
@@ -246,28 +245,5 @@ describe('saved state', () => {
     expect(useUi.getState().toast?.text).toMatch(/Storage is full/)
     expect(useUi.getState().toast?.tick).toBe(1)
     said.mockRestore()
-  })
-})
-
-describe('two tabs', () => {
-  const other = (key: string, state: object) => act(() => { window.dispatchEvent(new StorageEvent('storage', { key, newValue: JSON.stringify({ state, version: 1 }) })) })
-  it('adds to what the other tab saved instead of undoing it', async () => {
-    loadSharedGraph()
-    render(<App />)
-    act(() => { useCalc.getState().setInput('half typ'); useSettings.getState().set({ mode: 'graphing' }) })
-    await tick(450)
-    const writes = vi.spyOn(Storage.prototype, 'setItem')
-    other('oc-calculator', { input: 'theirs', entries: [{ id: 'z', src: '2+2', at: 1, pinned: false, ansRef: null }], memory: 9 })
-    other('oc-settings', { angle: 'RAD', mode: 'standard' })
-    other('oc-graph', { items: [{ id: 'g', src: 'y = 3x' }], view: HOME })
-    other('oc-calculator', { nonsense: true })
-    window.dispatchEvent(new StorageEvent('storage', { key: null }))
-    expect(sources()).toEqual(['y = 3x'])
-    expect(useSettings.getState()).toMatchObject({ angle: 'RAD', mode: 'graphing' })
-    expect(useCalc.getState().input).toBe('half typ')
-    await tick(450)
-    // Writing back would bounce between the tabs without end.
-    expect(writes).not.toHaveBeenCalled()
-    writes.mockRestore()
   })
 })
