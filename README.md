@@ -64,6 +64,10 @@ npm run dev
 
 The same calculator, packaged with [Capacitor](https://capacitorjs.com) for phones and tablets on Android 8 or newer. It asks for no permissions, not even internet access. Compared with the website, it saves exports through Android's file picker, shares graphs through the share sheet, opens `opencalc://` graph links, and closes panels with the Back button.
 
+**[Download the APK](https://github.com/Curium247/open-calculator/raw/main/downloads/open-calculator-1.1.0-test.apk)** (version 1.1.0, 6.3 MB). Open it on the device and allow installing from this source when Android asks. It is a test build, signed with a debug key: a later version signed with another key cannot be installed over it, and uninstalling deletes what you saved in the app. It has been tested on Android 14 and 16 emulators, not yet on a physical device.
+
+### Build it yourself
+
 You need Node.js 24.15 or newer, JDK 21 and the Android SDK (platform 37), with `ANDROID_HOME` pointing at the SDK.
 
 ```sh
@@ -118,6 +122,7 @@ src/
   i18n/         English and Hebrew text
   themes/       theme list
 android/        Android project: file saving, system bars, icon, device tests
+downloads/      The Android test build linked above
 tests/          Vitest suites
 ```
 
