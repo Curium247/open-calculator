@@ -1,6 +1,7 @@
-import { bin, call, neg, num, unparen, v, type Node } from './ast'
+import { bin, call, neg, num, unparen, v, walk, type Node } from './ast'
 import type { AngleMode } from './exact'
-import { freeVars } from './names'
+import { compile } from './compile'
+import { BINDERS, freeVars } from './names'
 import { print } from './print'
 
 const isNum = (n: Node, k?: number): boolean => n.type === 'num' && (k === undefined || n.value === k)
@@ -13,6 +14,32 @@ const numVal = (n: Node): number | null => {
 const lit = (x: number): Node => (x < 0 ? neg(num(-x)) : num(x))
 const depends = (n: Node, x: string): boolean => freeVars(n).has(x)
 const equal = (a: Node, b: Node): boolean => print(a) === print(b)
+
+/** The value of a number written with constants only, such as −2/3 or e − 1; null when it has unknowns. */
+function plainValue(n: Node, angle: AngleMode): number | null {
+  if ([...freeVars(n)].some((name) => name !== 'π' && name !== 'e')) return null
+  return compile(n, angle)({ π: Math.PI, e: Math.E })
+}
+
+/** Spells percentages out: 10% is 10/100, and x + 10% is x·(1 + 10/100), which is how they are evaluated. */
+export function plainPercent(n: Node): Node {
+  let found = false
+  walk(n, (k) => { if (k.type === 'percent') found = true })
+  if (!found) return n
+  const go = (m: Node): Node => {
+    if (m.type === 'percent') return bin('/', group(go(m.arg)), num(100))
+    if (m.type === 'bin') {
+      if ((m.op === '+' || m.op === '-') && m.r.type === 'percent') return bin('*', group(go(m.l)), group(bin(m.op, num(1), go(m.r))))
+      return { ...m, l: group(go(m.l), m.l), r: group(go(m.r), m.r) }
+    }
+    if (m.type === 'call') return { ...m, args: m.args.map(go), sub: m.sub && go(m.sub) }
+    return 'arg' in m ? { ...m, arg: group(go(m.arg), m.arg) } as Node : m
+  }
+  return go(n)
+}
+/** Brackets a rewritten operand, unless nothing changed (`was`) or it needs none. */
+const group = (n: Node, was?: Node): Node =>
+  n !== was && was?.type !== n.type && (n.type === 'bin' || n.type === 'neg' || n.type === 'pos') ? { type: 'paren', arg: n, closed: true, span: n.span } : n
 
 /** Splits a product into its numeric coefficient and the remaining factors. */
 function coef(n: Node): [number, Node | null] {
@@ -137,7 +164,8 @@ export interface RuleStep { rule: RuleKey; of: Node; result: Node }
  * d/dx with a record of the rules used. In DEG and GRAD the trig rules pick up
  * the π/180 factor, so symbolic and numeric answers always agree.
  */
-export function differentiate(n: Node, x: string, angle: AngleMode = 'RAD', steps: RuleStep[] = []): Node | null {
+export function differentiate(f0: Node, x: string, angle: AngleMode = 'RAD', steps: RuleStep[] = []): Node | null {
+  const n = plainPercent(f0)
   const k: Node | null = angle === 'RAD' ? null : bin('/', v('π'), num(angle === 'DEG' ? 180 : 200))
   const go = (f: Node): Node | null => {
     const u = unparen(f)
@@ -155,7 +183,7 @@ export function differentiate(n: Node, x: string, angle: AngleMode = 'RAD', step
       case 'neg': { const d = go(u.arg); return d && neg(d) }
       case 'pos': return go(u.arg)
       case 'abs': return chain(u.arg, bin('/', u.arg, u), 'chain')
-      case 'degree': case 'percent': { const d = go(u.arg); return d && { ...u, arg: d } }
+      case 'degree': { const d = go(u.arg); return d && { ...u, arg: d } }
       case 'bin': {
         const [f1, g1] = [u.l, u.r]
         switch (u.op) {
@@ -179,6 +207,10 @@ export function differentiate(n: Node, x: string, angle: AngleMode = 'RAD', step
             if (!depends(f1, x)) {
               const base = unparen(f1)
               const isE = base.type === 'var' && base.name === 'e'
+              // aˣ = eˣ ˡⁿ ᵃ needs a > 0.
+              const size = plainValue(base, angle)
+              if (size === 1) return num(0)
+              if (size !== null && !(size > 0)) return null
               return chain(g1, isE ? u : bin('*', u, call('ln', f1)), 'exp')
             }
             // f^g = e^(g ln f)
@@ -236,6 +268,12 @@ export function linear(n: Node, x: string): [Node, Node] | null {
 
 export function substitute(n: Node, name: string, by: Node): Node {
   const s = (c: Node) => substitute(c, name, by)
+  if (n.type === 'call' && Object.hasOwn(BINDERS, n.fn)) {
+    // sum(k, k, 1, 5) has a k of its own.
+    const { body, variable } = BINDERS[n.fn]
+    const own = n.args[variable]?.type === 'var' && n.args[variable].name === name
+    return { ...n, args: n.args.map((a, i) => (i === variable || (own && i === body) ? a : s(a))) }
+  }
   switch (n.type) {
     case 'var': return n.name === name ? (by.type === 'num' || by.type === 'var' ? by : { type: 'paren', arg: by, closed: true, span: n.span }) : n
     case 'bin': case 'rel': return { ...n, l: s(n.l), r: s(n.r) } as Node
@@ -247,7 +285,14 @@ export function substitute(n: Node, name: string, by: Node): Node {
 }
 
 /** Antiderivatives at school level: sums, constant multiples, powers, and f(mx+c). Null when unsure. */
-export function antiderivative(n: Node, x: string): Node | null {
+export function antiderivative(f: Node, x: string, angle: AngleMode = 'RAD'): Node | null {
+  return integral(plainPercent(f), x, angle)
+}
+
+function integral(n: Node, x: string, angle: AngleMode): Node | null {
+  const antiderivative = (m: Node, name: string) => integral(m, name, angle)
+  // ∫ sin(x) dx is −cos(x) in radians only; elsewhere the size of a degree comes in.
+  const ang = (y: Node) => (angle === 'RAD' ? y : bin('/', bin('*', num(angle === 'DEG' ? 180 : 200), y), v('π')))
   const u = unparen(n)
   const X = v(x)
   if (!depends(u, x)) return isNum(u, 0) ? num(0) : simplify(bin('*', u, X))
@@ -292,15 +337,20 @@ export function antiderivative(n: Node, x: string): Node | null {
         if (k !== null && k !== -1) return over(bin('/', bin('^', l, lit(tidy(k + 1))), lit(tidy(k + 1))), l)
         if (k === -1) return over(call('ln', { type: 'abs', arg: l, span: l.span }), l)
         const b = unparen(l)
-        if (!depends(l, x)) return over(b.type === 'var' && b.name === 'e' ? u : bin('/', u, call('ln', l)), r)
+        if (!depends(l, x)) {
+          const size = plainValue(b, angle)
+          if (size === 1) return X
+          if (size !== null && !(size > 0)) return null
+          return over(b.type === 'var' && b.name === 'e' ? u : bin('/', u, call('ln', l)), r)
+        }
       }
       return null
     }
     case 'call': {
       const [a] = u.args
       switch (u.fn) {
-        case 'sin': return over(neg(call('cos', a)), a)
-        case 'cos': return over(call('sin', a), a)
+        case 'sin': return over(neg(ang(call('cos', a))), a)
+        case 'cos': return over(ang(call('sin', a)), a)
         case 'exp': return over(u, a)
         case 'sqrt': return over(bin('/', bin('*', num(2), bin('^', a, bin('/', num(3), num(2)))), num(3)), a)
         default: return null

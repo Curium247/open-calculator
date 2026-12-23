@@ -12,11 +12,15 @@ export interface ParseResult {
 }
 
 const MAX_DEPTH = 120
+/** Signs, functions and powers can also nest without brackets, as in −−−x or √√√x. */
+const MAX_LINKS = 300
+const MAX_TOKENS = 2000
 
 class Parser {
   private pos = 0
   private bars = 0
   private depth = 0
+  private links = 0
   readonly diagnostics: Diagnostic[] = []
 
   constructor(private readonly src: string, private readonly tokens: Token[]) {}
@@ -173,11 +177,24 @@ class Parser {
     }
   }
 
+  /** Runs one more level of nesting, or gives up on input too deep to be meant. */
+  private nested(parse: () => Node): Node {
+    if (this.links >= MAX_LINKS) {
+      this.report('SYNTAX', this.tok, { token: this.tok.text })
+      this.pos = this.tokens.length - 1
+      return this.hole(false)
+    }
+    this.links++
+    const n = parse()
+    this.links--
+    return n
+  }
+
   private unary(): Node {
     if (this.is('op', '-') || this.is('op', '+')) {
       const op = this.next()
       if (op.text === '+') this.skipDoubled(op)
-      const arg = this.unary()
+      const arg = this.nested(() => this.unary())
       return { type: op.text === '-' ? 'neg' : 'pos', arg, opSpan: { start: op.start, end: op.end }, span: { start: op.start, end: Math.max(op.end, arg.span.end) } }
     }
     return this.power()
@@ -188,7 +205,7 @@ class Parser {
     if (!this.is('op', '^')) return base
     const op = this.next()
     this.skipDoubled(op)
-    return this.binary(op, base, this.unary())
+    return this.binary(op, base, this.nested(() => this.unary()))
   }
 
   private postfix(): Node {
@@ -295,7 +312,7 @@ class Parser {
       end = b.end
     } else {
       parens = false
-      const arg = this.looseArg(fn)
+      const arg = this.nested(() => this.looseArg(fn))
       args = [arg]
       end = arg.span.end
     }
@@ -319,7 +336,7 @@ class Parser {
     if (this.atOperandEnd() || (this.tok.kind === 'op' && this.tok.text !== '-')) return this.hole()
     if (this.is('op', '-')) {
       const op = this.next()
-      const arg = this.looseArg(fn)
+      const arg = this.nested(() => this.looseArg(fn))
       return { type: 'neg', arg, opSpan: { start: op.start, end: op.end }, span: { start: op.start, end: arg.span.end } }
     }
     let l = this.power()
@@ -354,6 +371,11 @@ class Parser {
 
 export function parse(src: string, known: ReadonlySet<string> = new Set()): ParseResult {
   const { tokens, diagnostics } = tokenize(src, known)
+  if (tokens.length > MAX_TOKENS) {
+    const from = tokens[MAX_TOKENS]
+    diagnostics.push({ severity: 'error', code: 'SYNTAX', span: { start: from.start, end: from.end }, params: { token: from.text }, fixes: [] })
+    tokens.splice(MAX_TOKENS, tokens.length, { kind: 'eof', text: '', start: from.start, end: from.start })
+  }
   const p = new Parser(src, tokens)
   const res = p.parse()
   return { ...res, diagnostics: [...diagnostics, ...res.diagnostics] }

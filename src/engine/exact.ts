@@ -61,6 +61,15 @@ export const asInteger = (x: Exact): number | null => {
   return f && f.d === ONE && f.n < 2n ** 53n ? Number(numer(f)) : null
 }
 
+/** Exact comparison: −1, 0 or 1, or null when only a decimal could tell. */
+export function compare(a: Exact, b: Exact): number | null {
+  const d = sub(a, b)
+  if (!d) return null
+  if (isZero(d)) return 0
+  const f = asFraction(d)
+  return f ? Number(f.s) : null
+}
+
 export const add = (a: Exact, b: Exact): Exact | null => guard(build([...a.terms, ...b.terms]))
 export const negate = (a: Exact): Exact => ({ terms: a.terms.map((t) => ({ ...t, q: t.q.neg() })) })
 export const sub = (a: Exact, b: Exact): Exact | null => add(a, negate(b))
@@ -183,6 +192,45 @@ export function pow(a: Exact, b: Exact): Exact | null {
 
 export const toNumber = (x: Exact): number =>
   x.terms.reduce((s, t) => s + t.q.valueOf() * Math.sqrt(Number(t.r)) * Math.PI ** t.p * Math.E ** t.k, 0)
+
+// ------------------------------------------------------- whole-number functions
+
+const whole = (n: bigint): Exact | null => guard(fromFraction(frac(n)))
+const isWhole = (f: Fraction): boolean => f.d === ONE
+/** floor for either sign; Fraction's own division truncates towards zero. */
+const floorOf = (f: Fraction): bigint => { const n = numer(f); const q = n / f.d; return n < 0n && q * f.d !== n ? q - 1n : q }
+
+/** Rounding, divisibility and counting functions on fractions, without a trip through floating point. */
+export function discrete(fn: string, xs: Fraction[]): Exact | null {
+  const [a, b] = xs
+  switch (fn) {
+    case 'floor': return whole(floorOf(a))
+    case 'ceil': return whole(-floorOf(a.neg()))
+    case 'sign': return rational(a.n === 0n ? 0 : a.s)
+    case 'mod': return b.n === 0n ? null : guard(fromFraction(a.sub(b.mul(frac(floorOf(a.div(b)))))))
+    case 'round': {
+      // Halves go away from zero.
+      if (b && (!isWhole(b) || b.n > 30n)) return null
+      const unit = frac(10).pow(b ? Number(numer(b)) : 0) as Fraction
+      const m = floorOf(a.abs().mul(unit).add(frac(1, 2)))
+      return guard(fromFraction(frac(a.s < 0n ? -m : m).div(unit)))
+    }
+    case 'min': case 'max': return fromFraction(xs.reduce((p, q) => (p.compare(q) * (fn === 'min' ? 1 : -1) <= 0 ? p : q)))
+    case 'gcd': return xs.every(isWhole) ? whole(xs.map((x) => x.n).reduce(gcd)) : null
+    case 'lcm': return xs.every(isWhole) ? whole(xs.map((x) => x.n).reduce((p, q) => (p && q ? (p / gcd(p, q)) * q : 0n))) : null
+    case 'nCr': case 'nPr': {
+      if (!isWhole(a) || !isWhole(b) || a.s < 0n || b.s < 0n || b.n > a.n) return null
+      const k = fn === 'nCr' && b.n * 2n > a.n ? a.n - b.n : b.n
+      let r = 1n
+      for (let i = 1n; i <= k; i++) {
+        r = fn === 'nCr' ? (r * (a.n - k + i)) / i : r * (a.n - i + 1n)
+        if (r > 10n ** BigInt(MAX_DIGITS)) return null
+      }
+      return whole(r)
+    }
+    default: return null
+  }
+}
 
 // ---------------------------------------------------------------- trigonometry
 

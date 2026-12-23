@@ -1,6 +1,6 @@
-import type { Node } from './ast'
+import { walk, type Node } from './ast'
 import type { AngleMode } from './exact'
-import { CONST_VALUES } from './names'
+import { CONST_VALUES, TRIG } from './names'
 import * as N from './numeric'
 
 export type Scope = Record<string, number>
@@ -9,9 +9,10 @@ export type Compiled = (s: Scope) => number
 /**
  * Turns an AST into nested closures for plotting and numeric calculus.
  * Undefined points come back as NaN; explaining them is the evaluator's job.
+ * `quick` is for searches, which need thousands of derivatives or integrals and check what they find later.
  */
-export function compile(n: Node, angle: AngleMode): Compiled {
-  const c = (x: Node) => compile(x, angle)
+export function compile(n: Node, angle: AngleMode, quick = false): Compiled {
+  const c = (x: Node) => compile(x, angle, quick)
   switch (n.type) {
     case 'num': { const k = n.value; return () => k }
     case 'var': {
@@ -56,13 +57,22 @@ export function compile(n: Node, angle: AngleMode): Compiled {
       }
     }
     case 'chain': { const ps = n.parts.map(c); return (s) => +ps.every((p) => p(s) === 1) }
-    case 'call': return compileCall(n.fn, n, angle, c)
+    case 'call': return compileCall(n.fn, n, angle, c, quick)
     default: return () => NaN
   }
 }
 
-function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: AngleMode, c: (x: Node) => Compiled): Compiled {
-  if (['sum', 'prod', 'int', 'deriv', 'lim'].includes(fn)) {
+/** Nested sums and integrals multiply their work, so one outermost call may evaluate its bodies only this often. */
+const BUDGET = 4_000_000
+let spent = 0
+let nesting = 0
+/** Evaluations of calculus bodies so far, by which the solver judges what one more point costs. */
+export let work = 0
+
+export const CALCULUS = new Set(['sum', 'prod', 'int', 'deriv', 'lim'])
+
+function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: AngleMode, c: (x: Node) => Compiled, quick: boolean): Compiled {
+  if (CALCULUS.has(fn)) {
     const bv = n.args[1]
     if (bv?.type !== 'var') return () => NaN
     const name = bv.name
@@ -72,26 +82,60 @@ function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: Angl
     /** Runs `run` with the bound variable temporarily driven by its callback. */
     const withVar = (s: Scope, run: (f: N.Fn1) => number) => {
       const inner = Object.create(s) as Scope
-      return run((x) => { inner[name] = x; return body(inner) })
+      if (nesting === 0) spent = 0
+      nesting++
+      try {
+        return run((x) => {
+          work++
+          if (++spent > BUDGET) return NaN
+          inner[name] = x
+          return body(inner)
+        })
+      } finally { nesting-- }
     }
-    if (fn === 'int') return (s) => withVar(s, (f) => N.integrate(f, a(s), b(s)))
-    if (fn === 'deriv') return (s) => withVar(s, (f) => N.derivative(f, a(s)))
-    if (fn === 'lim') return (s) => withVar(s, (f) => N.limit(f, a(s)))
+    if (fn === 'int') {
+      let inner = false
+      walk(n.args[0], (k) => { if (k.type === 'call' && CALCULUS.has(k.fn)) inner = true })
+      // Full precision for a single integral. Nested ones multiply its cost, and the outer one
+      // cannot settle more finely than the values it is given.
+      if (quick) return (s) => withVar(s, (f) => N.integrateQuick(f, a(s), b(s), inner ? 1e-9 : 1e-11))
+      return (s) => withVar(s, (f) => N.integrate(f, a(s), b(s), inner ? 1e-9 : nesting > 1 ? 1e-11 : 1e-14, inner || nesting > 1))
+    }
+    if (fn === 'deriv') {
+      // 1/x² falls and rises evenly around 0, but has no slope there.
+      const slope = quick ? (f: N.Fn1, x: number) => (Number.isFinite(f(x)) ? N.derivative(f, x) : NaN) : N.derivativeAt
+      return (s) => withVar(s, (f) => slope(f, a(s)))
+    }
+    if (fn === 'lim') {
+      // A step suited to radians is so short in degrees that rounding would swallow the answer.
+      let turns = false
+      walk(n.args[0], (k) => { if (k.type === 'call' && TRIG.has(k.fn)) turns = true })
+      const unit = turns ? 1 / N.toRad[angle] : 1
+      return (s) => withVar(s, (f) => N.limit(f, a(s), unit, quick ? 12 : undefined))
+    }
     return (s) => withVar(s, (f) => {
       const [lo, hi] = [a(s), b(s)]
       if (!Number.isInteger(lo) || !Number.isInteger(hi) || hi - lo > 100_000) return NaN
       let r = fn === 'sum' ? 0 : 1
-      for (let i = lo; i <= hi; i++) r = fn === 'sum' ? r + f(i) : r * f(i)
-      return r
+      let size = 0
+      for (let i = lo; i <= hi && !Number.isNaN(r); i++) {
+        const t = f(i)
+        r = fn === 'sum' ? r + t : r * t
+        size += Math.abs(t)
+      }
+      // Terms that cancel leave rounding dust behind.
+      return fn === 'sum' && Number.isFinite(r) && Math.abs(r) <= 1e-15 * size ? 0 : r
     })
   }
   const args = n.args.map(c)
   const [a, b] = args
-  if (n.sub) { const base = c(n.sub); return (s) => Math.log(a(s)) / Math.log(base(s)) }
+  const logBase = (x: number, k: number) => (x > 0 && k > 0 && k !== 1 ? (k === 10 ? Math.log10(x) : k === 2 ? Math.log2(x) : Math.log(x) / Math.log(k)) : NaN)
+  if (n.sub) { const base = c(n.sub); return (s) => logBase(a(s), base(s)) }
   if (/^(sin|cos|tan|csc|sec|cot|arcsin|arccos|arctan|arccsc|arcsec|arccot)$/.test(fn)) {
     if (angle === 'RAD' && fn === 'sin') return (s) => Math.sin(a(s))
     if (angle === 'RAD' && fn === 'cos') return (s) => Math.cos(a(s))
-    return (s) => N.trigNum(fn, a(s), angle)
+    const f = N.trigFn(fn, angle)
+    return (s) => f(a(s))
   }
   switch (fn) {
     case 'sinh': return (s) => Math.sinh(a(s))
@@ -101,7 +145,7 @@ function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: Angl
     case 'arcosh': return (s) => Math.acosh(a(s))
     case 'artanh': return (s) => Math.atanh(a(s))
     case 'ln': return (s) => { const x = a(s); return x > 0 ? Math.log(x) : NaN }
-    case 'log': return b ? (s) => Math.log(a(s)) / Math.log(b(s)) : (s) => { const x = a(s); return x > 0 ? Math.log10(x) : NaN }
+    case 'log': return b ? (s) => logBase(a(s), b(s)) : (s) => { const x = a(s); return x > 0 ? Math.log10(x) : NaN }
     case 'exp': return (s) => Math.exp(a(s))
     case 'sqrt': return (s) => Math.sqrt(a(s))
     case 'cbrt': return (s) => Math.cbrt(a(s))
@@ -110,7 +154,7 @@ function compileCall(fn: string, n: Extract<Node, { type: 'call' }>, angle: Angl
     case 'sign': return (s) => Math.sign(a(s))
     case 'floor': return (s) => Math.floor(a(s))
     case 'ceil': return (s) => Math.ceil(a(s))
-    case 'round': return b ? (s) => { const k = 10 ** b(s); return Math.round(a(s) * k) / k } : (s) => Math.round(a(s))
+    case 'round': return (s) => N.roundTo(a(s), b?.(s))
     case 'nCr': return (s) => N.nCr(a(s), b(s))
     case 'nPr': return (s) => N.nPr(a(s), b(s))
     case 'mod': return (s) => N.mod(a(s), b(s))
