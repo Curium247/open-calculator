@@ -5,7 +5,7 @@ import { drawScene, toScreen, toWorld, type Viewport } from '@/engine/graph/rend
 import type { FeatureKind } from '@/engine/graph/features'
 import { useT } from '@/i18n'
 import { shareGraph } from '@/lib/actions'
-import { HOME, useGraph } from '@/store/graph'
+import { useGraph } from '@/store/graph'
 import { useSettings } from '@/store/settings'
 import { useUi } from '@/store/ui'
 import { currentEnv, useVars } from '@/store/variables'
@@ -164,22 +164,20 @@ export function GraphCanvas({ className = '' }: { className?: string }) {
     schedule.current(dragging.current !== null)
   }
 
+  /** Measures from the first two fingers down; any more are along for the ride. */
+  const pinch = () => {
+    const [a, b] = [...pointers.current.values()]
+    dragging.current = { mode: 'pinch', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, dist: Math.hypot(a.x - b.x, a.y - b.y), moved: true }
+  }
   const down = (e: React.PointerEvent) => {
     if (e.button !== 0) return
     const p = local(e)
     pointers.current.set(e.pointerId, p)
     canvas.current?.setPointerCapture(e.pointerId)
-    if (pointers.current.size === 2) {
-      const [a, b] = [...pointers.current.values()]
-      dragging.current = { mode: 'pinch', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, dist: Math.hypot(a.x - b.x, a.y - b.y), moved: true }
-      show(null)
-      return
-    }
+    if (pointers.current.size > 1) { pinch(); setBox(null); show(null); return }
     if (boxMode) { dragging.current = { mode: 'box', ...p, moved: false }; return }
     const grip = gripAt(p.x, p.y, e.pointerType === 'mouse' ? 14 : 24)
     if (grip) {
-      // Everything until release becomes a single undo step.
-      useGraph.getState().checkpoint()
       dragging.current = { mode: 'grip', grip: grip.id, ...p, moved: false }
     } else dragging.current = { mode: 'pan', ...p, moved: false }
     setCursor('grabbing')
@@ -197,8 +195,10 @@ export function GraphCanvas({ className = '' }: { className?: string }) {
       return
     }
     if (!d.moved && Math.hypot(p.x - d.x, p.y - d.y) < 4) return
-    d.moved = true
     const g = useGraph.getState()
+    // Everything until release becomes a single undo step; a mere touch is none.
+    if (!d.moved && d.mode === 'grip') g.checkpoint({ fresh: true })
+    d.moved = true
     if (d.mode === 'pinch') {
       const [a, b] = [...pointers.current.values()]
       if (!a || !b) return
@@ -223,8 +223,9 @@ export function GraphCanvas({ className = '' }: { className?: string }) {
   }
 
   const up = (e: React.PointerEvent) => {
-    pointers.current.delete(e.pointerId)
+    if (!pointers.current.delete(e.pointerId)) return
     const d = dragging.current
+    if (d?.mode === 'pinch' && pointers.current.size > 1) { pinch(); return }
     if (d?.mode === 'pinch' && pointers.current.size === 1) {
       const [p] = pointers.current.values()
       dragging.current = { mode: 'pan', ...p, moved: true }
@@ -235,7 +236,8 @@ export function GraphCanvas({ className = '' }: { className?: string }) {
     schedule.current()
     if (!d) return
     if (d.mode === 'box') {
-      if (box && box.w > 8 && box.h > 8) {
+      // The system taking a touch away is not the user letting go.
+      if (box && box.w > 8 && box.h > 8 && e.type !== 'pointercancel') {
         const v = viewport()
         const [x0, y1] = toWorld(v, box.x, box.y)
         const [x1, y0] = toWorld(v, box.x + box.w, box.y + box.h)
@@ -244,7 +246,7 @@ export function GraphCanvas({ className = '' }: { className?: string }) {
       setBox(null)
       setBoxMode(false)
       setCursor('grab')
-    } else if (!d.moved && d.mode === 'pan') {
+    } else if (!d.moved && d.mode === 'pan' && e.type !== 'pointercancel') {
       const h = probe(d.x, d.y)
       if (h?.item) useGraph.getState().select(h.item)
       show(h)
@@ -262,7 +264,7 @@ export function GraphCanvas({ className = '' }: { className?: string }) {
     const run = act[e.key]
     if (run) { e.preventDefault(); e.stopPropagation(); run() }
   }
-  const home = () => { const s = useGraph.getState(); if (s.stats.mode === 'off') s.setView(HOME); else s.setStats({}) }
+  const { home } = useGraph.getState()
   const save = (kind: 'png' | 'svg') => { void exportGraph(kind, clear).then((saved) => { if (saved && !NATIVE) useUi.getState().notify(t.graph.exported) }) }
   const shareLabel = NATIVE ? t.graph.shareLink : t.graph.share
 
@@ -286,7 +288,8 @@ export function GraphCanvas({ className = '' }: { className?: string }) {
           <div dir="ltr" className="font-mono">{hover.role === 'bound' ? `x = ${formatForScale(hover.x, scale.ux)}` : `(${formatForScale(hover.x, scale.ux)}, ${formatForScale(hover.y, scale.uy)})`}</div>
         </div>
       )}
-      <div className="absolute end-3 top-3 flex flex-col gap-1.5">
+      {/* On a short canvas the buttons continue in a second column rather than run off the bottom. */}
+      <div className="absolute end-3 top-3 flex max-h-[calc(100%-1.5rem)] flex-col flex-wrap-reverse content-start gap-1.5">
         <button type="button" className={tool} aria-label={t.graph.zoomIn} title={t.graph.zoomIn} onClick={() => zoom(0.7)}><ZoomIn size={18} /></button>
         <button type="button" className={tool} aria-label={t.graph.zoomOut} title={t.graph.zoomOut} onClick={() => zoom(1 / 0.7)}><ZoomOut size={18} /></button>
         <button type="button" className={tool} aria-label={t.graph.home} title={t.graph.home} onClick={home}><House size={18} /></button>

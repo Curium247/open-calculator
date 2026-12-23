@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { evaluateLine } from '@/engine/calc'
 import { formatNumber } from '@/engine/format'
-import { sliderCandidates } from '@/engine/graph/classify'
 import { nameLatex, toLatex } from '@/engine/latex'
 import { parse } from '@/engine/parser'
 import { useT } from '@/i18n'
@@ -18,7 +17,7 @@ import { EditableMath } from '../editor/EditableMath'
 import { ErrorHelper } from '../error-helper/ErrorHelper'
 import { VariableRow } from '../variables/VariablesPanel'
 import { Samples } from '../app/Samples'
-import { areaBetween, asFunction, plotOf, signedArea, slopeOf } from './live'
+import { areaBetween, asFunction, plotOf, signedArea, slopeOf, type FunctionCurve } from './live'
 
 const AXES = new Set(['x', 'y', 't', 'r', 'θ'])
 /** "a = 3" typed among the graphs is a value, not a curve. */
@@ -48,6 +47,8 @@ export function ExpressionList() {
       useVars.getState().setVar(a.name, a.expr, Number.isFinite(n) ? defaultSlider(n) : undefined)
     } else {
       useGraph.getState().add(src)
+      // A distribution would go on hiding the new curve.
+      useGraph.getState().setStats({ mode: 'off' })
       // A curve against x is almost always meant in radians.
       if (/sin|cos|tan/.test(src) && !items.length && useSettings.getState().angle === 'DEG') useSettings.getState().set({ angle: 'RAD' })
     }
@@ -85,15 +86,21 @@ function Row({ item }: { item: GraphItem }) {
   const { env } = useEnv()
   const selected = useGraph((s) => s.selected === item.id)
   const items = useGraph((s) => s.items)
-  const { update, remove, select, add, view, size } = useGraph.getState()
+  const { update, remove, select, add } = useGraph.getState()
   const plot = plotOf(item.src, env)
   const fn = asFunction(plot)
   const color = `var(--c${item.color % 8})`
-  const missing = plot.node ? sliderCandidates(plot.node).filter((n) => plot.missing.includes(n)) : []
+  const { missing } = plot
   const others = items.filter((i) => i.id !== item.id && asFunction(plotOf(i.src, env)))
   const other = item.between ? asFunction(plotOf(items.find((i) => i.id === item.between?.id)?.src ?? '', env)) : null
   const slope = fn && (item.derivative || item.tangent !== null) ? slopeOf(fn, env.angle) : null
-  const near = (k: number) => Number((view.cx + (size.w || 600) * view.ux * k).toPrecision(1))
+  /** A round number at the given fraction of the canvas, counted from its middle; read when clicked, since rows do not follow the view. */
+  const near = (k: number) => {
+    const { view, size } = useGraph.getState()
+    const width = (size.w || 600) * view.ux
+    const step = 10 ** Math.floor(Math.log10(width / 10))
+    return Number((Math.round((view.cx + width * k) / step) * step).toPrecision(12))
+  }
   // Text-field edits arrive per keystroke; group them into one undo step per visit.
   const typing = useRef(false)
 
@@ -115,7 +122,7 @@ function Row({ item }: { item: GraphItem }) {
         <Menu
           className="btn btn-ghost btn-sm btn-icon" label={t.common.more} trigger={<EllipsisVertical size={16} />}
           items={[
-            { label: t.graph.inspect, icon: <Calculator size={16} />, onSelect: () => inspect(fn ? `${toSource(item.src)}` : item.src) },
+            { label: t.graph.inspect, icon: <Calculator size={16} />, onSelect: () => inspect(fn ? toSource(item.src, fn) : item.src) },
             { label: t.graph.duplicate, icon: <Copy size={16} />, onSelect: () => add(item.src) },
             { label: t.graph.remove, icon: <Trash2 size={16} />, danger: true, onSelect: () => remove(item.id) },
           ]}
@@ -180,10 +187,7 @@ function Row({ item }: { item: GraphItem }) {
 }
 
 /** Turns "y = x² − 4" into the bare "x² − 4 = 0" a student would want solved or evaluated. */
-const toSource = (src: string): string => {
-  const m = /^\s*y\s*=\s*(.+)$/.exec(src)
-  return `${m ? m[1] : src} = 0`
-}
+const toSource = (src: string, { body }: FunctionCurve): string => `${src.slice(body.span.start, body.span.end)} = 0`
 
 const Tool = ({ on, icon, label, onClick }: { on: boolean; icon: ReactNode; label: string; onClick: () => void }) => (
   <button type="button" className="btn btn-sm" aria-pressed={on} onClick={onClick}>{icon}{label}</button>

@@ -1,10 +1,11 @@
+import type { Scope } from '@/engine/compile'
 import type { Env } from '@/engine/evaluate'
 import type { Feature } from '@/engine/graph/features'
 import { handlesFor, type Handle } from '@/engine/graph/handles'
 import { bounds, trace, type Layer, type Palette, type Scene, type Shape, type Viewport } from '@/engine/graph/render'
 import { binomPdf, normalPdf } from '@/engine/numeric'
 import { useGraph, type GraphItem } from '@/store/graph'
-import { numText, useVars } from '@/store/variables'
+import { currentEnv, numText, useVars } from '@/store/variables'
 import { asFunction, crossingsOf, featuresOf, liveScope, plotOf, slopeOf } from './live'
 
 /** Something on the canvas the pointer can take hold of. */
@@ -68,18 +69,18 @@ export function buildScene(env: Env, view: Viewport, palette: Palette, fast: boo
     if (c && item.tangent !== null) {
       const [y, m] = [c.f(item.tangent), slopeOf(c, env.angle).f(item.tangent)]
       if (Number.isFinite(y) && Number.isFinite(m)) scene.lines.push({ m, b: y - m * item.tangent, color: palette.ink })
-      if (Number.isFinite(y)) out.grips.push({ id: `${item.id}-t`, x: item.tangent, y, role: 'tangent', drag: (nx) => g.update(item.id, { tangent: round(nx) }, true) })
+      if (Number.isFinite(y)) out.grips.push({ id: `${item.id}-t`, x: item.tangent, y, role: 'tangent', drag: (nx) => { const at = round(nx); if (Number.isFinite(c.f(at))) g.update(item.id, { tangent: at }, true) } })
     }
 
     if (selected && plot.node) {
-      for (const h of handlesFor(item.src, plot.node, liveScope(), env.angle)) {
+      for (const h of handlesFor(item.src, plot.node, movable(), env.angle)) {
         out.grips.push({
           id: `${item.id}-${h.id}`, x: h.x, y: h.y, role: h.role,
           drag: (nx, ny) => {
-            const e = h.drag(nx, ny, (v) => (h.role === 'radius' ? round(v) : roundY(v)))
+            const e = h.drag(nx, ny, h.role === 'radius' ? round : roundY, round)
             if (e.vars) {
               const vars = useVars.getState()
-              for (const [name, v] of Object.entries(e.vars)) if (Number.isFinite(v)) vars.setVar(name, numText(v))
+              for (const [name, v] of Object.entries(e.vars)) if (Number.isFinite(v)) { g.keepVar(name); vars.setVar(name, numText(v)) }
             }
             if (e.src !== undefined && !/NaN|Infinity/.test(e.src)) g.update(item.id, { src: e.src }, true)
           },
@@ -103,6 +104,14 @@ export function buildScene(env: Env, view: Viewport, palette: Palette, fast: boo
     }
   }
   return finish(out)
+}
+
+/** Variables a handle may set. One defined through others, such as h = 2k, would lose its formula. */
+function movable(): Scope {
+  const { results } = currentEnv()
+  const out: Scope = Object.create(null)
+  for (const [k, v] of Object.entries(liveScope())) if (!results.get(k)?.deps.length) out[k] = v
+  return out
 }
 
 function finish(b: Built): Built {
