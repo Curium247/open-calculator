@@ -1,5 +1,5 @@
 import { ArrowRightLeft, ChartSpline, Copy, ListOrdered, Redo2, Undo2 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { hintSteps } from '@/engine/calc'
 import { isComplex } from '@/engine/evaluate'
 import { toLatex } from '@/engine/latex'
@@ -35,6 +35,11 @@ export function Display() {
   const scroller = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => { const el = scroller.current; if (el && selection.start === input.length) el.scrollLeft = el.scrollWidth }, [input])
 
+  // On a short screen the message may start below the fold.
+  const card = useRef<HTMLElement>(null)
+  const problem = line.diagnostics.map((d) => d.code).join()
+  useLayoutEffect(() => { const el = card.current; if (el && problem) el.scrollTop = el.scrollHeight }, [problem, asked])
+
   const submit = () => {
     const r = useCalc.getState().commit()
     setAsked(r && r.outcome.kind === 'error' ? input : null)
@@ -46,8 +51,8 @@ export function Display() {
   const shown = answer(line, format, t)
 
   return (
-    <section className="card relative shrink-0 overflow-hidden shadow-card" aria-label={t.calc.input}>
-      <div className="flex items-center gap-1.5 border-b border-line px-2 py-1.5">
+    <section ref={card} className="card screen shadow-card" aria-label={t.calc.input}>
+      <div className="screen-tools flex items-center gap-1.5 px-2 py-1.5">
         <Segmented
           size="sm" mono label={t.header.angle} value={angle} onChange={(a) => set({ angle: a })}
           options={[{ value: 'DEG', label: 'DEG', title: t.header.deg }, { value: 'RAD', label: 'RAD', title: t.header.rad }, { value: 'GRAD', label: 'GRAD', title: t.header.grad }]}
@@ -60,10 +65,10 @@ export function Display() {
         </span>
       </div>
 
-      <div className="sheet" dir="ltr" data-frame>
-        <div className="sheet-margin flex min-h-32 flex-col justify-center gap-2 px-4 pt-4 pb-3" style={{ fontSize: `${1.4 * mathSize}rem` }}>
+      <div className="sheet screen-sheet border-y border-line" dir="ltr" data-frame>
+        <div className="sheet-margin screen-body" style={{ '--math': mathSize } as CSSProperties}>
           {/* Overflow is scrollable, with padding so token outlines are not clipped. */}
-          <div ref={scroller} className="-mx-2 overflow-x-auto overflow-y-hidden px-2 py-2">
+          <div ref={scroller} className="screen-scroll -mx-2 overflow-x-auto overflow-y-hidden px-2 py-2">
             {line.node ? (
               <EditableMath
                 src={line.src} node={line.node} tail={line.tail} diagnostics={line.diagnostics} axes={FREE}
@@ -71,15 +76,15 @@ export function Display() {
               />
             ) : <span className="font-sans text-lg text-ink-2" dir="auto">{t.calc.placeholder}</span>}
           </div>
-          <div className="flex min-h-9 flex-wrap items-center gap-2 text-[0.88em] text-accent">
-            <div className="min-w-0 overflow-x-auto overflow-y-hidden py-1" aria-live="polite">{line.node?.type !== 'num' && <Outcome line={line} />}</div>
+          <div className="screen-answer flex items-center gap-2 text-[0.88em] text-accent">
+            <div className="screen-scroll min-w-0 overflow-x-auto overflow-y-hidden py-1" aria-live="polite">{line.node?.type !== 'num' && <Outcome line={line} />}</div>
           </div>
         </div>
         <SourceField onSubmit={submit} />
       </div>
 
       {(shown || line.outcome.kind === 'curve') && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-2 py-1.5">
+        <div className="screen-actions flex items-center gap-1.5 px-2 py-1.5">
           {toggles(line) && <button type="button" className="btn btn-sm" aria-pressed={exact} title={t.calc.toggle} aria-label={t.calc.toggle} onClick={() => set({ exact: !exact })}><ArrowRightLeft size={14} aria-hidden /> <span dir="ltr">S⇔D</span></button>}
           {hasComplex && <button type="button" className="btn btn-sm" aria-pressed={polar} title={t.calc.polar} aria-label={t.calc.polar} onClick={() => set({ polar: !polar })}><span dir="ltr" className="font-mono">r cis θ</span></button>}
           {plottable(input) && <button type="button" className="btn btn-sm" onClick={() => plot(input)}><ChartSpline size={14} aria-hidden /> {t.calc.plot}</button>}
@@ -93,10 +98,13 @@ export function Display() {
           )}
         </div>
       )}
-      <ErrorHelper key={input === asked ? 'asked' : 'typing'} className="border-t border-line p-2" src={input} diagnostics={line.diagnostics} onChange={(s) => { setInput(s); setAsked(null) }} quiet={input !== asked} />
+      <ErrorHelper key={input === asked ? 'asked' : 'typing'} className="screen-help p-2" src={input} diagnostics={line.diagnostics} onChange={(s) => { setInput(s); setAsked(null) }} quiet={input !== asked} />
     </section>
   )
 }
+
+// The line kept from last time comes back with the caret at its end, where typing goes on.
+useCalc.getState().setInput(useCalc.getState().input, undefined, false)
 
 function SourceField({ onSubmit }: { onSubmit: () => void }) {
   const t = useT()
@@ -113,7 +121,12 @@ function SourceField({ onSubmit }: { onSubmit: () => void }) {
     // Keep the end of long expressions in view after keypad presses.
     else if (caret.start === el.value.length) el.scrollLeft = el.scrollWidth
   }, [caret, input])
-  useEffect(() => { if (desktop) ref.current?.focus({ preventScroll: true }) }, [desktop])
+  useEffect(() => {
+    if (!desktop || !ref.current) return
+    const { start, end } = selection
+    ref.current.focus({ preventScroll: true })
+    ref.current.setSelectionRange(start, end)
+  }, [desktop])
 
   const track = () => {
     const el = ref.current

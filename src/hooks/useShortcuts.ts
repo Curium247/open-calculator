@@ -31,7 +31,7 @@ export function useShortcuts(): void {
         if (isField(field) && !inCalc) return
         e.preventDefault()
         const redo = e.code === 'KeyY' || e.shiftKey
-        const target = settings.mode === 'graphing' || (settings.mode === 'split' && !inCalc) ? useGraph.getState() : useCalc.getState()
+        const target = settings.mode === 'graphing' || (settings.mode === 'split' && !inCalc && !!document.getElementById('graph-input')) ? useGraph.getState() : useCalc.getState()
         if (redo) target.redo(); else target.undo()
         return
       }

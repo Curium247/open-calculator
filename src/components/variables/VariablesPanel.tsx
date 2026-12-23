@@ -114,7 +114,7 @@ export const VariableRow = memo(function VariableRow({ def, compact = false }: {
         <div dir="ltr" className="flex min-w-0 flex-1 items-center gap-1.5">
           <button type="button" className="btn btn-ghost btn-sm min-w-8 !px-1.5" aria-label={fmt(t.vars.insert, { name: def.name })} title={fmt(t.vars.insert, { name: def.name })} onClick={() => useCalc.getState().insert(def.name)}><Tex className="text-ink">{nameLatex(def.name)}</Tex></button>
           <span className="text-ink-2">=</span>
-          <input className="field field-math !min-h-9 min-w-0" value={def.expr} aria-label={fmt(t.editor.fill, { name: def.name })} aria-invalid={!!r?.error} onChange={(e) => setVar(def.name, e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} />
+          <input className="field field-math !min-h-9 min-w-0" value={def.expr} aria-label={fmt(t.editor.fill, { name: def.name })} aria-invalid={!!r?.error} onChange={(e) => { if (playing) togglePlay(def.name); setVar(def.name, e.target.value) }} autoComplete="off" autoCapitalize="off" spellCheck={false} />
           {!literal && r?.value != null && <span className="max-w-28 shrink-0 overflow-x-auto overflow-y-hidden py-1 text-sm text-accent"><Tex>{`=${present(r.value, env.exact[def.name] ?? null, format).latex}`}</Tex></span>}
         </div>
         {s && literal && <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label={`${playing ? t.vars.pause : t.vars.play} ${def.name}`} title={playing ? t.vars.pause : t.vars.play} onClick={() => togglePlay(def.name)}>{playing ? <Pause size={15} /> : <Play size={15} />}</button>}
