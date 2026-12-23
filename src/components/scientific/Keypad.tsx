@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight, Delete } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { useMedia } from '@/hooks/useMedia'
+import { useMedia, useWidth } from '@/hooks/useMedia'
 import { useT, type Dict } from '@/i18n'
 import { tick } from '@/lib/sound'
 import { selection, useCalc, useLiveResult, valueOf } from '@/store/calculator'
@@ -44,6 +44,8 @@ function functionKeys(t: Dict, inverse: boolean, setInverse: (v: boolean) => voi
 
 const nudge = (d: number) => () => {
   const { input, setInput } = useCalc.getState()
+  // The caret only shows in a focused field; on touch screens the keypad is all that was tapped so far.
+  document.getElementById('calc-input')?.focus({ preventScroll: true })
   setInput(input, Math.min(input.length, Math.max(0, (d < 0 ? selection.start : selection.end) + d)))
 }
 
@@ -68,17 +70,23 @@ const LETTERS = ['a', 'b', 'c', 'd', 'k', 'm', 'n', 'p', 'q', 'r', 's', 't', 'u'
 function Pad({ keys, cols, label, className = '' }: { keys: Key[]; cols: string; label: string; className?: string }) {
   return (
     // Maths keys keep their left-to-right order in Hebrew too, like a physical calculator.
-    <div role="group" aria-label={label} dir="ltr" className={`grid gap-(--gap) ${cols} ${className}`}>
+    <div role="group" aria-label={label} dir="ltr" className={`grid gap-(--g) ${cols} ${className}`}>
       {keys.map((k, i) => (
         <button
           key={i} type="button" className={`key ${k.kind ? `key-${k.kind}` : 'key-fn'} ${k.pressed ? '!border-accent !bg-accent-soft' : ''}`} aria-label={k.label ?? (typeof k.face === 'string' ? k.face : undefined)} title={k.label} aria-pressed={k.pressed} disabled={k.disabled}
           // Keep the caret in the source field while tapping keys.
-          onPointerDown={(e) => { if (e.pointerType === 'mouse') e.preventDefault() }}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => { tick(k.kind === 'go' ? 0.7 : k.kind === 'op' ? 0.85 : 1); k.run() }}
         >{k.face}</button>
       ))}
     </div>
   )
+}
+
+/** The parser takes "1E-7" as a power of ten but "1e-7" as e minus 7. After another digit, brackets keep the two numbers apart. */
+function recalled(m: number): string {
+  const text = String(m).replace('e', 'E')
+  return m < 0 || /[\d.]$/.test(useCalc.getState().input.slice(0, selection.start)) ? `(${text})` : text
 }
 
 function MemoryRow() {
@@ -92,56 +100,74 @@ function MemoryRow() {
   const add = (sign: number) => () => { if (value !== null) setMemory((memory ?? 0) + sign * value) }
   const keys: [string, string, () => void, boolean][] = [
     ['M+', t.keys.mplus, add(1), value === null], ['M−', t.keys.mminus, add(-1), value === null],
-    ['MR', t.keys.mr, () => { if (memory !== null) insert(memory < 0 ? `(${memory})` : String(memory)) }, memory === null], ['MC', t.keys.mc, () => setMemory(null), memory === null],
+    ['MR', t.keys.mr, () => { if (memory !== null) insert(recalled(memory)) }, memory === null], ['MC', t.keys.mc, () => setMemory(null), memory === null],
   ]
   return (
-    <div role="group" aria-label={t.calc.memory} dir="ltr" className="grid grid-cols-4 gap-(--gap)" data-entries={last}>
+    <div role="group" aria-label={t.calc.memory} dir="ltr" className="grid grid-cols-4 gap-(--g)" data-entries={last}>
       {keys.map(([face, label, run, disabled]) => (
-        <button key={face} type="button" className="btn btn-ghost btn-sm font-mono" aria-label={label} title={label} disabled={disabled} onPointerDown={(e) => { if (e.pointerType === 'mouse') e.preventDefault() }} onClick={() => { tick(); run() }}>{face}</button>
+        <button key={face} type="button" className="btn btn-ghost btn-sm font-mono" aria-label={label} title={label} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => { tick(); run() }}>{face}</button>
       ))}
     </div>
   )
 }
 
-export function Keypad({ narrow = false }: { narrow?: boolean }) {
+/** `narrow` is one pad at a time behind tabs; `side` is the same beside the equation instead of under it. */
+export function Keypad({ narrow = false, side = false }: { narrow?: boolean; side?: boolean }) {
   const t = useT()
   const keypad = useSettings((s) => s.keypad)
   const hand = useSettings((s) => s.hand)
-  const wide = useMedia('(min-width: 640px)') && !narrow
+  const wide = useWidth(640) && !narrow && !side
+  const touch = !useMedia('(pointer: fine)')
   const [inverse, setInverse] = useState(false)
   const [tab, setTab] = useState<'numbers' | 'functions' | 'letters'>('numbers')
   const defs = useVars((s) => s.defs)
 
   const fns = functionKeys(t, inverse, setInverse)
   const nums = numberKeys(t)
-  const letters: Key[] = [...defs.map((d) => d.name).filter((n) => !LETTERS.includes(n)), ...LETTERS].map((c) => ({ face: c, run: ins(c) }))
+  const letters: Key[] = [...defs.map((d) => d.name).filter((n) => !LETTERS.includes(n)), ...LETTERS].map((c) => ({ face: c.length > 3 ? <span className="truncate text-xs">{c}</span> : c, label: c, run: ins(c) }))
+  const fn = (i: number): Key => ({ ...fns[i], kind: 'fn' })
+  const root = `pad flex shrink-0 flex-col gap-(--g) ${side ? 'pad-side' : ''}`
+  const order = hand === 'left' ? 'flex-row-reverse' : ''
+  const FX = <span dir="ltr" className="font-serif italic">f(x)</span>
 
-  if (keypad === 'minimal') return <div className="flex flex-col gap-(--gap)"><MemoryRow /><Pad keys={nums} cols="grid-cols-5" label={t.keys.numbers} /></div>
+  if (keypad === 'minimal') return <div className={root}><MemoryRow /><Pad keys={nums} cols="grid-cols-5" label={t.keys.numbers} /></div>
   if (wide) {
+    const abc = touch && tab === 'letters'
     return (
-      <div className="flex flex-col gap-(--gap)">
-        <MemoryRow />
-        <div dir="ltr" className={`flex gap-3 ${hand === 'left' ? 'flex-row-reverse' : ''}`}>
-          <Pad className="flex-[6]" keys={fns.map((k) => ({ ...k, kind: 'fn' }))} cols="grid-cols-6 [grid-auto-rows:1fr]" label={t.keys.functions} />
+      <div className={root}>
+        <div className="flex items-center gap-2">
+          {/* Without a keyboard, letters need keys of their own. */}
+          {touch && <Segmented className="w-40" wide size="sm" label={t.settings.keypad} value={abc ? 'letters' : 'functions'} onChange={setTab} options={[{ value: 'functions', label: FX, title: t.keys.functions }, { value: 'letters', label: 'abc', title: t.keys.letters }]} />}
+          <div className="flex-1"><MemoryRow /></div>
+        </div>
+        <div dir="ltr" className={`flex gap-3 ${order}`}>
+          {abc
+            ? <div className="pad-scroll flex-[6]"><Pad keys={letters} cols="grid-cols-7" label={t.keys.letters} /></div>
+            : <Pad className="flex-[6]" keys={fns.map((k) => ({ ...k, kind: 'fn' }))} cols="grid-cols-6 [grid-auto-rows:1fr]" label={t.keys.functions} />}
           <Pad className="flex-[5]" keys={nums} cols="grid-cols-5 [grid-auto-rows:1fr]" label={t.keys.numbers} />
         </div>
       </div>
     )
   }
   return (
-    <div className="flex flex-col gap-(--gap)">
+    <div className={`${root} ${tab === 'numbers' && !side ? 'pad-quick' : ''}`}>
       <div className="flex items-center gap-2">
-        <Segmented wide className="flex-1" size="sm" label={t.settings.keypad} value={tab} onChange={setTab} options={[{ value: 'numbers', label: '123' }, { value: 'functions', label: <span dir="ltr" className="font-serif italic">f(x)</span>, title: t.keys.functions }, { value: 'letters', label: 'abc', title: t.keys.letters }]} />
+        <Segmented wide className="flex-1" size="sm" label={t.settings.keypad} value={tab} onChange={setTab} options={[{ value: 'numbers', label: '123' }, { value: 'functions', label: FX, title: t.keys.functions }, { value: 'letters', label: 'abc', title: t.keys.letters }]} />
         <div className="w-44"><MemoryRow /></div>
       </div>
-      {tab === 'numbers' && (
+      {tab === 'numbers' && (side ? (
+        <div dir="ltr" className={`flex gap-(--g) ${order}`}>
+          <Pad className="flex-[2]" keys={[1, 2, 3, 4, 6, 7, 8, 10, 24, 26].map(fn)} cols="grid-cols-2" label={t.keys.functions} />
+          <Pad className="flex-[5]" keys={nums} cols="grid-cols-5" label={t.keys.numbers} />
+        </div>
+      ) : (
         <>
-          <Pad keys={[fns[1], fns[2], fns[3], fns[7], fns[8], { ...fns[24], kind: 'fn' }]} cols="grid-cols-6" label={t.keys.functions} />
+          <Pad className="quick" keys={[1, 2, 3, 7, 8, 24].map(fn)} cols="grid-cols-6" label={t.keys.functions} />
           <Pad keys={nums} cols="grid-cols-5" label={t.keys.numbers} />
         </>
-      )}
+      ))}
       {tab === 'functions' && <Pad keys={fns} cols="grid-cols-6" label={t.keys.functions} />}
-      {tab === 'letters' && <Pad keys={letters} cols="grid-cols-7" label={t.keys.letters} />}
+      {tab === 'letters' && <div className="pad-scroll"><Pad keys={letters} cols="grid-cols-7" label={t.keys.letters} /></div>}
     </div>
   )
 }

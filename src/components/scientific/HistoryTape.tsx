@@ -51,7 +51,7 @@ export function HistoryTape({ className = '' }: { className?: string }) {
           </>
         )}
       </header>
-      {entries.length > 4 && (
+      {(entries.length > 4 || query) && (
         <label className="relative mx-3 mb-2 block">
           <span className="sr-only">{t.history.search}</span>
           <Search size={15} className="absolute start-2.5 top-1/2 -translate-y-1/2 text-ink-2" aria-hidden />

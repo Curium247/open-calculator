@@ -19,7 +19,7 @@ export function ShortcutsModal() {
   ]
   return (
     <Modal label={s.title} onClose={close} className="max-w-3xl">
-      <div className="flex max-h-[86dvh] flex-col">
+      <div className="flex max-h-[inherit] flex-col">
         <header className="flex items-center justify-between border-b border-line py-2 ps-5 pe-2"><h2 className="font-semibold">{s.title}</h2><button type="button" className="btn btn-ghost btn-icon" aria-label={t.common.close} onClick={close}><X size={18} /></button></header>
         <div className="grid gap-x-8 gap-y-6 overflow-y-auto p-5 md:grid-cols-2">
           <div className="flex flex-col gap-5">
