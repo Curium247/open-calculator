@@ -34,13 +34,13 @@ export const useFormulas = create<FormulaStore>()(
 export function asFormula(c: CustomFormula): Formula {
   const p = parse(c.equation)
   const names = p.node ? [...freeVars(p.node)] : []
-  // In f(x) = … or v(t) = … the letter in front is a name for the function, not a quantity to solve for.
+  // In f(x) = … or v(t) = 5t the letter in front is a name for the function, not a quantity to solve for. a(b) = c is a product.
   const [, name, arg, right] = /^\s*(\p{L}(?:_\w+)?)\s*\(\s*(\p{L}(?:_\w+)?)\s*\)\s*=(.*)$/su.exec(c.equation) ?? []
   const used = p.node?.type === 'rel' ? [...freeVars(p.node.r)] : []
-  const head = name && p.node?.type === 'rel' && name !== arg && !isConstant(name) && !isConstant(arg) && !used.includes(name) ? name : undefined
+  const head = name && p.node?.type === 'rel' && name !== arg && !isConstant(name) && !isConstant(arg) && !used.includes(name) && (used.includes(arg) || ['f', 'g', 'h', 'P'].includes(name)) ? name : undefined
   const vars = head ? used : names
   const solvable = p.node?.type === 'rel' && p.node.op === '=' && !hasErrors(p.diagnostics) && vars.length > 0 && !head
-  const plots = (head ? [...used, arg] : names).some((v) => v === 'x' || v === 'y')
+  const plots = head ? arg === 'x' : names.some((v) => v === 'x' || v === 'y')
   return {
     id: c.id, category: 'custom', levels: c.levels,
     title: { en: c.title, he: c.title }, desc: { en: c.note, he: c.note },
