@@ -321,6 +321,39 @@ describe('a whole number is found again from the result it gave', () => {
     expect(solve('combinations', 'n', { C: String(c), k: '12' })).toEqual([102])
     for (const by of [-2n, -1n, 1n, 2n]) expect(solve('combinations', 'n', { C: String(c + by), k: '12' })).toBe('NO_SOLUTION')
   })
+  it('whole numbers above 2^53, typed in full, are read digit by digit', () => {
+    // Grains on the chessboard: 2^63 on the last square, 2^64 - 1 altogether.
+    expect(solve('geometric-term', 'n', { a_n: '9223372036854775808', a_1: '1', q: '2' })).toEqual([64])
+    expect(solve('geometric-sum', 'n', { S_n: '18446744073709551615', a_1: '1', q: '2' })).toEqual([64])
+    expect(solve('geometric-term', 'n', { a_n: '12157665459056928801', a_1: '1', q: '3' })).toEqual([41])
+    expect(solve('combinations', 'n', { C: '118264581564861424', k: '30' })).toEqual([60])
+    for (const q of [2n, 3n, 5n, 10n, -2n]) for (const a of [1n, 3n]) for (const n of [40n, 55n, 90n]) {
+      const term = a * q ** (n - 1n), sum = (a * (q ** n - 1n)) / (q - 1n), given = { a_1: String(a), q: String(q) }
+      expect(solve('geometric-term', 'n', { ...given, a_n: String(term) }), `${term}`).toEqual([Number(n)])
+      expect(solve('geometric-sum', 'n', { ...given, S_n: String(sum) }), `${sum}`).toEqual([Number(n)])
+      for (const by of [-2n, -1n, 1n, 2n]) if (term > 100n || term < -100n) expect(solve('geometric-term', 'n', { ...given, a_n: String(term + by) }), `${term} moved by ${by}`).toBe('NO_SOLUTION')
+    }
+  })
+  it('a short decimal is not a rounded one when the exact result is short as well', () => {
+    // a_34 = 10.25, a_3 = 3.12, 15 · 0.15 = 2.25
+    expect(solve('arithmetic-term', 'n', { a_n: '10.2', a_1: '2', d: '0.25' })).toBe('NO_SOLUTION')
+    expect(solve('arithmetic-term', 'n', { a_n: '10.2', a_1: '4/2', d: '1/4' })).toBe('NO_SOLUTION')
+    expect(solve('arithmetic-term', 'n', { a_n: '10.25', a_1: '2', d: '0.25' })).toEqual([34])
+    expect(solve('arithmetic-term', 'n', { a_n: '3.1', a_1: '3', d: '0.06' })).toBe('NO_SOLUTION')
+    expect(solve('binomial-mean', 'n', { μ: '2.3', p: '0.15' })).toBe('NO_SOLUTION')
+    // 10/33 never ends, and 0.324135 is usually given with three or four decimals.
+    expect(solve('mean', 'n', { M: '0.303', S: '10' })).toEqual([33])
+    for (const P of ['0.3241', '0.324', '32.4%']) expect(solve('binomial', 'k', { P, n: '6', p: '0.3' })).toEqual([2])
+  })
+  it('a long number with only zeros after the tenth digit may be a rounded result', () => {
+    // 50000 · 1.5^41 = 829299924070.5…, which the calculator shows like this.
+    expect(solve('geometric-term', 'n', { a_n: '829299924100', a_1: '50000', q: '1.5' })).toEqual([42])
+    // 577840094681.005…: close to a whole number, but not one
+    expect(solve('geometric-term', 'n', { a_n: '577840094700', a_1: '64', q: '1.8' })).toEqual([40])
+    // But a whole result is always shown in full: 99999999997 is a term here, 100000000000 is not.
+    expect(solve('arithmetic-term', 'n', { a_n: '99999999997', a_1: '997', d: '99999999' })).toEqual([1001])
+    expect(solve('arithmetic-term', 'n', { a_n: '100000000000', a_1: '997', d: '99999999' })).toBe('NO_SOLUTION')
+  })
   it('a stored value counts as a result with ten digits, unless it is whole', () => {
     const stored = (value: number, id: string, u: string, given: Record<string, string>) => {
       try { const a = solveFor(byId(id), u, given, emptyEnv({ vars: { w: value } })); return a.kind === 'solved' ? a.result.solutions.map((s) => s.value) : a.kind } catch (e) { return (e as CalcError).code }
