@@ -32,7 +32,7 @@ function parse(key: string, text: string | null | undefined): Saved | null {
   try {
     const saved: unknown = JSON.parse(text ?? 'null')
     if (!isObj(saved) || !isObj(saved.state)) return null
-    return { state: CLEAN[key]?.(saved.state) ?? saved.state, ...(typeof saved.of === 'string' ? { of: saved.of } : {}), ...(Array.isArray(saved.revs) ? { revs: saved.revs.filter((x) => typeof x === 'string') } : {}) }
+    return { state: CLEAN[key]?.(saved.state) ?? saved.state, ...(typeof saved.of === 'string' ? { of: saved.of } : {}), ...(Array.isArray(saved.revs) ? { revs: saved.revs.filter((x) => typeof x === 'string') } : {}), ...(isObj(saved.from) ? { from: saved.from } : {}) }
   } catch { return null }
 }
 type Read = (k: string) => string | null | undefined
@@ -47,6 +47,25 @@ function remember(k: string, text: string | null, revs?: string[]): void {
 const [unsaved, before]: Read[] = [(k) => pending.get(k), (k) => seen.get(k)]
 const write = ({ state, of }: Saved): string => JSON.stringify({ state, of, version: 1 })
 const later = (ms: number) => { timer ??= setTimeout(flush, ms) }
+
+/**
+ * A tab that has not seen a switch yet can still save into the workspace that was left, after the list took its copy
+ * of that one. Neither is newer than the other, so the two are joined.
+ */
+function rescue(d: Doc, text: Read): Doc {
+  let { spaces } = d
+  for (const k of INSIDE) {
+    const live = parse(k, text(k))
+    if (!live?.of || live.of === d.current) continue
+    const from = parse('oc-workspaces', text('oc-workspaces'))?.from?.[k]
+    const known = history.get(k)?.find((x) => x.rev === from && live.revs?.slice(1).includes(x.rev))
+    const base = parse(k, known?.text)
+    if (base?.of !== live.of) continue
+    const part = (s: Saved) => gather({ [k]: s, 'oc-workspaces': { state: { list: [], current: live.of } } }).spaces[0].data
+    spaces = spaces.map((x) => (x.id === live.of ? { ...x, data: merge(part(base), x.data, part(live)) as typeof x.data } : x))
+  }
+  return spaces === d.spaces ? d : { ...d, spaces }
+}
 
 /** Joins what another tab saved with what this one has not saved yet, and shows the result. */
 function join(): void {
@@ -74,7 +93,8 @@ function join(): void {
   if (!news && same(mode, theirMode) && same(input, theirLine)) return
 
   const [was, mine] = [readAll((k) => shared.get(k), before), readAll(unsaved, before)]
-  const theirs = news ? readAll((k) => stored.get(k), before) : was
+  const there = news ? readAll((k) => stored.get(k), before) : was
+  const theirs = rescue(there, (k) => stored.get(k))
   // Only a mode or line that changed in this tab counts. An older one must not replace the other tab's.
   if (same(mode, mine.settings.mode)) mine.settings = { ...mine.settings, mode: was.settings.mode }
   const line = (d: Doc) => d.spaces.find((x) => x.id === was.current)?.data
@@ -83,11 +103,11 @@ function join(): void {
 
   const out = merge(was, mine, theirs) as Doc
   if (!out.spaces.some((x) => x.id === out.current)) out.current = out.spaces[0].id
-  const [next, there] = [scatter(out), scatter(theirs)]
+  const [next, held] = [scatter(out), scatter(there)]
   // The copy of the open workspace inside the list is always behind, so it is no reason to save.
   const list = (d: Doc) => d.spaces.map((x) => (x.id === d.current ? { id: x.id, name: x.name } : x))
-  const changed = (k: string) => (k === 'oc-workspaces' ? out.current !== theirs.current || !same(list(out), list(theirs)) : !same(next[k], there[k]))
-  const dirty = pending.size > 0 || passed
+  const changed = (k: string) => (k === 'oc-workspaces' ? out.current !== there.current || !same(list(out), list(there)) : !same(next[k], held[k]))
+  const dirty = pending.size > 0 || passed || theirs !== there
   pending.clear()
   if (dirty) for (const k of KEYS) if (next[k] && changed(k)) pending.set(k, write(next[k]))
   for (const k of KEYS) if (stored.get(k) !== (seen.get(k) ?? null)) remember(k, stored.get(k)!, revs.get(k))
@@ -109,7 +129,8 @@ function flush() {
     const v = pending.get(k)
     if (v === undefined) continue
     const revs = [uid(), ...(parents.get(k) ?? [])].slice(0, REVS)
-    const text = `{"revs":${JSON.stringify(revs)},${v.slice(1)}`
+    const from = k === 'oc-workspaces' ? `"from":${JSON.stringify(Object.fromEntries(INSIDE.map((x) => [x, parents.get(x)?.[0]])))},` : ''
+    const text = `{"revs":${JSON.stringify(revs)},${from}${v.slice(1)}`
     try { localStorage.setItem(k, text); pending.delete(k); remember(k, text, revs) } catch {
       // Without its workspace saved, the rest would be taken for another one's.
       if (k === 'oc-workspaces') break
