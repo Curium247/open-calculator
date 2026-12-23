@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bin, walk, type BinNode, type Node } from '@/engine/ast'
+import { bin, num, walk, type BinNode, type Node } from '@/engine/ast'
 import { evaluateLine, hintSteps } from '@/engine/calc'
 import { compile } from '@/engine/compile'
 import { changeOperator, setNumber, setText } from '@/engine/edit'
@@ -62,6 +62,9 @@ describe('random expressions', () => {
 
   it('print back to the same value', () => {
     for (const { src, root } of samples) expect(same(calc(parse(print(root)).node!), calc(root)), `${src} → ${print(root)}`).toBe(true)
+  })
+  it('tiny and huge numbers print as numbers, not as e − 7', () => {
+    for (const x of [1e-7, 1e21, 2.5e-9]) expect(calc(parse(print(num(x))).node!)).toBe(x)
   })
   it('keep their grouping for every operator swap', () => {
     for (const { src, root } of samples) {
