@@ -188,7 +188,8 @@ export function solveFormula(equation: string, unknown: string, given: Record<st
   if (!found.length) {
     if (failed) steps.length = 1
     // When whatever is tried fits, listing a few values would suggest that the others do not.
-    const tries = domain.integer ? Array.from({ length: 12 }, (_, i) => Math.ceil(low) + i) : Array.from({ length: 12 }, (_, i) => low + ((high - low) * (i + 0.37)) / 12)
+    // Far ones too: P(X = k) is 0 to the computer for many small k, but not for all.
+    const tries = domain.integer ? [0, 1, 2, 3, 4, 5, 6, 10, 30, 100, 200, 300, 500, 1000].map((i) => Math.ceil(low) + i) : Array.from({ length: 12 }, (_, i) => low + ((high - low) * (i + 0.37)) / 12)
     const seen = tries.filter((t) => t <= high).map(both).filter((y) => y.every(Number.isFinite))
     if (seen.length > 3 && seen.every(([l, r]) => Math.abs(l - r) <= 1e-9 * Math.max(Math.abs(l), Math.abs(r)))) {
       steps.push({ key: 'substitute', latex: toLatex(substituted) }, { key: 'identity' })
@@ -207,10 +208,19 @@ export function solveFormula(equation: string, unknown: string, given: Record<st
     // Last resort: scan the domain. Integer unknowns (a term number, say) are simply tried in turn.
     const candidates: number[] = []
     if (domain.integer) {
+      const close: number[] = []
       for (let k = Math.max(0, Math.ceil(low)); k <= Math.min(5000, domain.max ?? 5000) && candidates.length < 4; k++) {
         const [l, r] = both(k)
-        if (Math.abs(l - r) <= 1e-7 * Math.max(1, Math.abs(l), Math.abs(r)) && accept({ value: k, exact: X.rational(k) })) candidates.push(k)
+        const off = Math.abs(l - r)
+        const full = off <= 1e-12 * Math.max(Math.abs(l), Math.abs(r))
+        // Whole results are compared digit by digit: 13983817 is not a number of combinations of 6.
+        if (!full && (off >= 1e-7 || (Number.isSafeInteger(l) && Number.isSafeInteger(r)))) continue
+        if (accept({ value: k, exact: X.rational(k) })) (full ? candidates : close).push(k)
       }
+      // A result that was rounded when it was typed is met only nearly; a perfect fit goes first.
+      if (!candidates.length) candidates.push(...close.slice(0, 4))
+      // Where the algebra broke down, only an isolated answer is one: qⁿ fades, and then every large n seems to fit.
+      if (failed && candidates.length === 4) candidates.length = 0
     } else {
       const near = [Math.max(low, -10), Math.min(high, 10)]
       const grid = [[low, high], near].flatMap(([a, b]) => (b > a ? Array.from({ length: 4001 }, (_, i) => a + ((b - a) * i) / 4000) : []))

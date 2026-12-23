@@ -389,6 +389,8 @@ function complexFn(n: CallNode, vals: Value[], env: Env): Value {
   const z = toMath(vals[0]) as never
   const k = N.toRad[env.angle]
   const turned = () => math.multiply(z, k as never) as never
+  // sinh(πi) is 0: past a small angle, 1 is the size to measure its rounding against.
+  const turn = Math.abs((vals[0] as Complex).im ?? 0) > 0.1 ? 1 : 0
   const back = (w: unknown) => fromMath(math.divide(w as never, k as never))
   switch (n.fn) {
     case 'abs': return math.abs(z) as unknown as number
@@ -407,9 +409,9 @@ function complexFn(n: CallNode, vals: Value[], env: Env): Value {
     case 'arcsin': return back(math.asin(z))
     case 'arccos': return back(math.acos(z))
     case 'arctan': return back(math.atan(z))
-    case 'sinh': return fromMath(math.sinh(z))
-    case 'cosh': return fromMath(math.cosh(z))
-    case 'tanh': return fromMath(math.tanh(z))
+    case 'sinh': return fromMath(math.sinh(z), turn)
+    case 'cosh': return fromMath(math.cosh(z), turn)
+    case 'tanh': return fromMath(math.tanh(z), turn)
     case 'root': if (typeof vals[1] === 'number' && vals[1] !== 0) return fromMath(math.pow(z, (1 / vals[1]) as never)); throw bad
     case 'round': {
       const [c, places] = [vals[0], vals[1] ?? 0]

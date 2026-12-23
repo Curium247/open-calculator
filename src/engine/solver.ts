@@ -1,5 +1,5 @@
 import { bin, children, num, unparen, walk, type Node, type RelNode, type RelOp } from './ast'
-import { compile, type Scope } from './compile'
+import { CALCULUS, compile, work, type Scope } from './compile'
 import { CalcError } from './errors'
 import { evalExact, evaluate, type Complex, type Env, type Value } from './evaluate'
 import * as X from './exact'
@@ -8,7 +8,7 @@ import { nameLatex, toLatex } from './latex'
 import { freeVars, TRIG } from './names'
 import { show } from './present'
 import { print } from './print'
-import { complexRoots, polynomialRoots, searchRoots, squareFree, type Stretch } from './roots'
+import { complexRoots, identityPieces, polynomialRoots, searchRoots, squareFree, type Stretch } from './roots'
 import type { Step } from './steps'
 import { plainPercent } from './symbolic'
 
@@ -299,17 +299,30 @@ function edges(n: Node, x: string, env: Env, turn: number): number[] {
     const p = freeVars(m).has(x) ? coefficients(m, x, env) : null
     if (p) at.forEach((v) => out.push(...polynomialRoots([p[0].v - v, ...p.slice(1).map((c) => c.v)])))
   }
-  const poles = (first: number) => Array.from({ length: 17 }, (_, i) => first + ((i - 8) * turn) / 2)
-  walk(n, (m) => {
+  const quarters = Array.from({ length: 33 }, (_, i) => ((i - 16) * turn) / 4)
+  const look = (m: Node, below: boolean): void => {
+    // The letter of a sum or an integral has no value outside it.
+    if (m.type === 'call' && CALCULUS.has(m.fn)) return
+    children(m).forEach((c, i) => look(c, below || (m.type === 'bin' && m.op === '/' && i === 1)))
     if (m.type === 'bin' && m.op === '/') zeros(m.r)
     if (m.type === 'bin' && m.op === '^') zeros(m.l)
     if (m.type !== 'call' || !m.args.length) return
-    if (['ln', 'log', 'sqrt', 'root'].includes(m.fn)) zeros(m.args[0])
-    if (m.fn === 'tan' || m.fn === 'sec') zeros(m.args[0], poles(turn / 4))
-    if (m.fn === 'cot' || m.fn === 'csc') zeros(m.args[0], poles(0))
-  })
-  return out.filter(Number.isFinite).slice(0, 60)
+    if (m.fn === 'sqrt' || m.fn === 'root') zeros(m.args[0])
+    // 1/ln(u) has a pole at u = 1 as well.
+    if (m.fn === 'ln' || m.fn === 'log') zeros(m.args[0], [0, 1])
+    if (TRIG.has(m.fn) && (below || !['sin', 'cos'].includes(m.fn))) zeros(m.args[0], quarters)
+  }
+  look(n, false)
+  return out.filter(Number.isFinite).slice(0, 120)
 }
+
+/** The terms of a sum, from which cancelled digits can be judged. */
+const addends = (n: Node): Node[] =>
+  n.type === 'paren' || n.type === 'neg' || n.type === 'pos' ? addends(n.arg)
+    : n.type === 'bin' && (n.op === '+' || n.op === '-') && n.r.type !== 'percent' ? [...addends(n.l), ...addends(n.r)] : [n]
+
+/** Integrals with x as a bound cost far more per point; a whole search may evaluate their bodies about this often. */
+const SEARCH_BUDGET = 4_000_000
 
 /** Not a polynomial: search one natural window, e.g. a full turn for trig equations, then further out. */
 function numericSearch(left: Node, right: Node, x: string, name: string, steps: Step[], env: Env): EquationResult {
@@ -325,60 +338,99 @@ function numericSearch(left: Node, right: Node, x: string, name: string, steps: 
   look(right, false)
   const turn = env.angle === 'DEG' ? 360 : env.angle === 'GRAD' ? 400 : 2 * Math.PI
   const scope = numericScope(env)
-  const [f, g] = [left, right].map((n) => { const c = compile(n, env.angle); return (t: number) => { scope[x] = t; return c(scope) } })
+  const at = (n: Node, finest?: number) => { const c = compile(n, env.angle, finest); return (t: number) => { scope[x] = t; return c(scope) } }
+  let [f, g] = [at(left), at(right)]
   const even = (a: number, b: number, n: number) => Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n)
-  /** Ever larger steps out to ±10⁹, since log(x) = 3 is solved by 1000. */
-  const wide = () => {
-    const far = Array.from({ length: 1700 }, (_, i) => 100 * 1.0095 ** (i + 1))
-    return [...far.map((t) => -t).reverse(), ...even(-100, 100, 8000), ...far]
-  }
+
+  let calculus = false
+  for (const side of [left, right]) walk(side, (n) => { if (n.type === 'call' && CALCULUS.has(n.fn) && freeVars(n).has(x)) calculus = true })
+  const before = work
+  if (calculus) even(-97.3, 98.1, 40).forEach((t) => { f(t); g(t) })
+  const cost = (work - before) / 41
+  // Too dear to look everywhere: one window, with as many points as there is time for.
+  const dear = cost > 50
+  if (dear) [f, g] = [at(left, 1e-11), at(right, 1e-11)]
+  const points = Math.max(200, Math.min(8000, Math.round(SEARCH_BUDGET / cost / 200) * 100))
+
   // A root can hide right beside a pole or at the edge of the domain, so look closely there too.
   const marks = [...new Set([...edges(left, x, env, turn), ...edges(right, x, env, turn)])]
-  const close = marks.flatMap((m) => {
+  const close = cost > 1000 ? [] : marks.flatMap((m) => {
     // Around 0 numbers can be far smaller: ln(x) = −50 is solved by 2 · 10⁻²².
     const steps = m === 0 ? Array.from({ length: 120 }, (_, i) => 10 ** (-1 - i / 2)) : Array.from({ length: 17 }, (_, i) => Math.max(1, Math.abs(m)) * 10 ** (-1 - i / 2))
-    return steps.flatMap((d) => [m - d, m + d])
+    return [m, ...steps.flatMap((d) => [m - d, m + d])]
   })
   const grid = (xs: number[]) => {
     const [a, b] = [xs[0], xs[xs.length - 1]]
     return close.length ? [...new Set([...xs, ...close.filter((t) => t > a && t < b)])].sort((p, q) => p - q) : xs
   }
+  // An integral over waves is a wave as well, so a full turn is the natural window for it too.
+  if (dear && [left, right].some((side) => { let hit = false; walk(side, (n) => { if (n.type === 'call' && TRIG.has(n.fn)) hit = true }); return hit })) [inTrig, outside] = [true, false]
   const periodic = inTrig && !outside
   let window: [number, number] = periodic ? [0, turn] : inTrig ? [-turn, turn] : [-100, 100]
-  let found = searchRoots(f, g, grid(inTrig ? even(window[0], window[1], 2880) : wide()))
-  // Few samples per wave would mistake the waves of a trig function for others, so the grid stays fine.
-  for (let turns = 4; inTrig && outside && turns <= 64 && !found.roots.length && !found.stretches.length; turns *= 4) {
-    window = [-turns * turn, turns * turn]
-    found = searchRoots(f, g, grid(even(window[0], window[1], turns * 720)))
-  }
-  const params = () => ({ a: show(window[0], null, { digits: 5, exact: false }).plain, b: show(window[1], null, { digits: 5, exact: false }).plain })
+  const core = even(window[0], window[1], Math.min(inTrig ? 2880 : 8000, dear ? points : Infinity))
+  // Ever larger steps out to ±10⁹, since log(x) = 3 is solved by 1000.
+  const far = inTrig || dear ? [] : Array.from({ length: 1700 }, (_, i) => 100 * 1.0095 ** (i + 1))
+  const samples = grid([...far.map((t) => -t).reverse(), ...core, ...far])
 
-  if (found.always) {
-    steps.push({ key: 'identity' })
-    return { unknown: x, solutions: [], steps, scope: 'all' }
+  const terms = [...addends(left), ...addends(right)].map((n) => at(n, dear ? 1e-11 : undefined))
+  const parts: Node[] = []
+  const collect = (n: Node): void => {
+    if (n.type === 'call' && CALCULUS.has(n.fn)) return
+    if (n.type !== 'var' && freeVars(n).has(x)) parts.push(n)
+    children(n).forEach(collect)
   }
-  if (found.stretches.length) {
-    // Isolated solutions join the list as intervals of length 0.
-    const all: Stretch[] = [...found.stretches, ...found.roots.map((r) => ({ lo: r, hi: r, loClosed: true, hiClosed: true }))].sort((a, b) => a.lo - b.lo)
+  collect(left)
+  collect(right)
+  let measured: ((t: number) => number)[] | undefined
+  const overflows = (p: number, q: number) => {
+    measured ??= parts.map((n) => at(n))
+    const extreme = (y: number) => Math.abs(y) === Infinity || (y !== 0 && Math.abs(y) < 1e-290)
+    return Math.abs(p) > 1e-100 && measured.some((c) => extreme(c(p)) || extreme(c(q)))
+  }
+  const clues = { terms, overflows, trust: Math.max(...window.map(Math.abs)) }
+  const exactly = (t: number) => tidyExact(t, x, left, right, env, (u) => Math.abs(f(u) - g(u)))
+  const region = (all: Stretch[]): EquationResult => {
     const bounded = inTrig ? all.map((s) => ({
       lo: s.lo === -Infinity ? window[0] : s.lo, hi: s.hi === Infinity ? window[1] : s.hi,
       loClosed: s.loClosed || s.lo === -Infinity, hiClosed: s.hiClosed || s.hi === Infinity,
     })) : all
-    const list = bounded.map((s) => stretchLatex(name, s, tidyExact(s.lo, x, left, right, env), tidyExact(s.hi, x, left, right, env))).join('\\;\\lor\\;')
-    const [a, b] = window.map((w) => show(w, tidyExact(w, x, left, right, env), { digits: 8, exact: true }).latex)
-    const region = inTrig ? `${list}\\quad\\left(${a}\\le ${name}\\le ${b}\\right)` : list
-    steps.push({ key: 'result', latex: region })
-    return { unknown: x, solutions: [], steps, scope: 'interval', window, region }
+    const list = bounded.map((s) => stretchLatex(name, s, exactly(s.lo), exactly(s.hi))).join('\\;\\lor\\;')
+    const [a, b] = window.map((w) => show(w, exactly(w), { digits: 8, exact: true }).latex)
+    const latex = inTrig ? `${list}\\quad\\left(${a}\\le ${name}\\le ${b}\\right)` : list
+    steps.push({ key: 'result', latex })
+    return { unknown: x, solutions: [], steps, scope: 'interval', window, region: latex }
   }
-  const roots = found.roots.map((r): Solution => ({ value: r, exact: tidyExact(r, x, left, right, env) }))
+
+  const pieces = identityPieces(f, g, core, samples, clues)
+  if (pieces) {
+    // A long list of missing points would say less than "true wherever both sides exist".
+    if (pieces.length > 1 ? pieces.length <= 12 : pieces[0].lo > -Infinity || pieces[0].hi < Infinity) return region(pieces)
+    steps.push({ key: 'identity' })
+    return { unknown: x, solutions: [], steps, scope: 'all' }
+  }
+
+  let found = searchRoots(f, g, samples, clues)
+  // Few samples per wave would mistake the waves of a trig function for others, so the grid stays fine.
+  for (let turns = 4; inTrig && outside && !dear && turns <= 64 && !found.roots.length && !found.stretches.length; turns *= 4) {
+    window = [-turns * turn, turns * turn]
+    found = searchRoots(f, g, grid(even(window[0], window[1], turns * 720)), clues)
+  }
+  // Something that keeps coming back, such as x mod 3 = 1, is listed over the usual window only.
+  if (found.roots.length > 20) { const inner = found.roots.filter((r) => Math.abs(r) <= clues.trust); if (inner.length > 10) found.roots = inner }
+  if (found.stretches.length) {
+    // Isolated solutions join the list as intervals of length 0.
+    return region([...found.stretches, ...found.roots.map((r) => ({ lo: r, hi: r, loClosed: true, hiClosed: true }))].sort((a, b) => a.lo - b.lo))
+  }
+  const roots = found.roots.map((r): Solution => { const exact = exactly(r); return { value: exact ? X.toNumber(exact) : r, exact } })
   const reach = Math.max(0, ...found.roots.map(Math.abs))
   if (!periodic && reach > Math.abs(window[0])) { const far = 10 ** Math.ceil(Math.log10(reach) - 1e-12); window = [-far, far] }
-  steps.push({ key: 'intervals', params: params() }, ...rootSteps(roots, name))
+  const [from, to] = window.map((w) => show(w, null, { digits: 5, exact: false }).plain)
+  steps.push({ key: 'intervals', params: { a: from, b: to } }, ...rootSteps(roots, name))
   return { unknown: x, solutions: roots, steps, scope: 'interval', window }
 }
 
 /** The fraction, or fraction of π, behind a numeric root, once putting it into the equation confirms it. */
-function tidyExact(r: number, x: string, left: Node, right: Node, env: Env): Exact | null {
+function tidyExact(r: number, x: string, left: Node, right: Node, env: Env, miss: (t: number) => number): Exact | null {
   if (!Number.isFinite(r)) return null
   if (Number.isInteger(r)) return X.rational(r)
   const guesses: (Exact | null)[] = [rationalize(r)]
@@ -387,7 +439,7 @@ function tidyExact(r: number, x: string, left: Node, right: Node, env: Env): Exa
     if (!g) continue
     const at: Env = { ...env, vars: { ...env.vars, [x]: X.toNumber(g) }, exact: { ...env.exact, [x]: g } }
     const [a, b] = [evalExact(left, at), evalExact(right, at)]
-    if (a && b ? X.compare(a, b) === 0 : Math.abs(X.toNumber(g) - r) <= 4e-16 * Math.abs(r)) return g
+    if (a && b ? X.compare(a, b) === 0 : Math.abs(X.toNumber(g) - r) <= 1e-12 * Math.max(1, Math.abs(r)) && (X.toNumber(g) === r || miss(X.toNumber(g)) <= miss(r))) return g
   }
   return null
 }

@@ -35,20 +35,21 @@ export function polynomialRoots(coefs: readonly number[], tol = 1e-14): number[]
   return out.filter((x, i) => i === 0 || x !== out[i - 1])
 }
 
-/** Narrows a sign change down to neighbouring doubles. */
-function bisect(f: Fn1, a: number, b: number): number {
+/** Narrows a sign change down to neighbouring doubles, the better of the two first. */
+function squeeze(f: Fn1, a: number, b: number): [number, number] {
   const up = f(a) < 0
   let [lo, hi] = [a, b]
   for (let i = 0; i < 1100; i++) {
     const m = lo + (hi - lo) / 2
     if (m === lo || m === hi) break
     const y = f(m)
-    if (y === 0) return m
+    if (y === 0) return [m, m]
     if (y < 0 === up) lo = m
     else hi = m
   }
-  return Math.abs(f(lo)) <= Math.abs(f(hi)) ? lo : hi
+  return Math.abs(f(lo)) <= Math.abs(f(hi)) ? [lo, hi] : [hi, lo]
 }
+const bisect = (f: Fn1, a: number, b: number): number => squeeze(f, a, b)[0]
 
 const trimExact = (p: Exact[]): Exact[] => { let n = p.length; while (n > 0 && X.isZero(p[n - 1])) n--; return p.slice(0, n) }
 /** Quotient and remainder of exact polynomials; null when the numbers outgrow exact arithmetic. */
@@ -128,7 +129,80 @@ export function complexRoots(coefs: readonly number[]): ComplexRoot[] {
 // ------------------------------------------------------------- everything else
 
 export interface Stretch { lo: number; hi: number; loClosed: boolean; hiClosed: boolean }
-export interface Found { roots: number[]; stretches: Stretch[]; /** Both sides agree at every sample. */ always: boolean }
+export interface Found { roots: number[]; stretches: Stretch[] }
+export interface Clues {
+  /** The terms that both sides are sums of; rounding noise is measured against their size. */
+  terms: readonly Fn1[]
+  /** Whether some part of the equation leaves the range of ordinary numbers on the way from p to q. */
+  overflows: (p: number, q: number) => boolean
+  /** Samples further out than this are too coarse or too noisy to be believed without a closer look. */
+  trust: number
+}
+
+const sizeOf = (terms: readonly Fn1[]): Fn1 => (x) => terms.reduce((s, t) => s + Math.abs(t(x)), 0)
+
+/** A stretch shorter than this is one root blurred by rounding. */
+const BLUR = 1e-3
+
+/** Last point from `inside` towards `outside` where the test still holds, and the first where it does not. */
+function edge(test: (x: number) => boolean, inside: number, outside: number): [number, number] {
+  let [p, q] = [inside, outside]
+  for (let i = 0; i < 1100; i++) { const m = p + (q - p) / 2; if (m === p || m === q) break; if (test(m)) p = m; else q = m }
+  return [p, q]
+}
+
+/**
+ * Where l(x) = r(x) is an identity: the pieces of the line on which both sides exist. Null when the sides
+ * differ anywhere on `core`, the samples that numbers of an ordinary size can be trusted on.
+ */
+export function identityPieces(l: Fn1, r: Fn1, core: readonly number[], xs: readonly number[], { terms, overflows }: Clues): Stretch[] | null {
+  const size = sizeOf(terms)
+  const defined = (x: number) => Number.isFinite(l(x) - r(x))
+  let seen = 0
+  for (let i = 0; i < core.length; i++) {
+    const [a, b] = [l(core[i]), r(core[i])]
+    if (!Number.isFinite(a - b)) continue
+    if (Math.abs(a - b) > 1e-12 * Math.max(Math.abs(a), Math.abs(b))) {
+      // Next to a zero of both sides, the size of the neighbours tells noise from a difference.
+      const scale = Math.max(...core.slice(Math.max(0, i - 1), i + 2).map(size).filter(Number.isFinite))
+      if (Math.abs(a - b) > 1e-12 * scale) return null
+    }
+    seen++
+  }
+  if (seen < core.length / 50) return null
+  const out: Stretch[] = []
+  let open: Stretch | null = null
+  const end = (inside: number, outside: number): { x: number; closed: boolean } | null => {
+    const [p, q] = edge(defined, inside, outside)
+    if (overflows(p, q)) return null
+    const tidy = snap(p, 1e-9)
+    if (tidy !== p) return { x: tidy, closed: defined(tidy) }
+    // √ arrives at the end of its domain calmly, while ln and 1/x run away.
+    const near = size(p + 1e-6 * Math.sign(inside - p || 1) * Math.max(1, Math.abs(p)))
+    return { x: p, closed: Math.abs(size(p) - near) <= 0.01 * (1 + near) }
+  }
+  for (let i = 0; i < xs.length; i++) {
+    const [now, before] = [defined(xs[i]), i > 0 && defined(xs[i - 1])]
+    if (now && !open) {
+      const from = i ? end(xs[i], xs[i - 1]) : null
+      if (i && !from) out.length = 0
+      open = { lo: from?.x ?? -Infinity, hi: Infinity, loClosed: from?.closed ?? false, hiClosed: false }
+      const last = out[out.length - 1]
+      // Both sides of a missing point: name the point itself.
+      if (last && open.lo - last.hi < 1e-8 * Math.max(1, Math.abs(open.lo))) {
+        const gap = xs.slice(0, i).reverse().find((x) => !defined(x)) as number
+        ;[last.hi, last.hiClosed, open.lo, open.loClosed] = [gap, false, gap, false]
+      }
+      out.push(open)
+    } else if (!now && before && open) {
+      const to = end(xs[i - 1], xs[i])
+      if (!to) break
+      ;[open.hi, open.hiClosed] = [to.x, to.closed]
+      open = null
+    }
+  }
+  return out
+}
 
 /** Whether two computed sides are equal up to rounding. */
 const agree = (l: number, r: number): boolean => l === r || Math.abs(l - r) <= 1e-14 * Math.max(Math.abs(l), Math.abs(r))
@@ -137,7 +211,9 @@ const agree = (l: number, r: number): boolean => l === r || Math.abs(l - r) <= 1
  * Solutions of l(x) = r(x) at the given ascending sample points: crossings, tangencies, roots at the
  * edge of the domain, and whole stretches where the sides coincide, as in |x| = x.
  */
-export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[]): Found {
+export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[], clues?: Partial<Clues>): Found {
+  const { terms = [l, r], overflows = () => false, trust = Infinity } = clues ?? {}
+  const size = sizeOf(terms)
   const f: Fn1 = (x) => l(x) - r(x)
   const ls = xs.map(l)
   const rs = xs.map(r)
@@ -162,14 +238,30 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[]): Found {
       if (!Number.isFinite(y) && Math.abs(s - x) <= (crossing ? Math.max(1e-300, 1e-15 * Math.abs(s)) : 1e-9 * Math.max(1, Math.abs(x)))) return
       if (Math.abs(y) <= Math.max(Math.abs(a - b), noise)) { best = s; break }
     }
+    // sin(x) = tan(x) is so flat around 2π that the search stops short of the end of the window.
+    best = [xs[0], xs[n - 1]].find((t) => Math.abs(t - x) <= 1e-7 * Math.max(1, Math.abs(x)) && Math.abs(f(t)) <= 1e-15) ?? best
     if (!Number.isFinite(f(best))) return
+    // eˣ/tan(x) heads for 0 at π/2, but does not exist there.
+    const ulp = 2.3e-16 * Math.abs(best)
+    const wide = 1e-9 * Math.max(1, Math.abs(best))
+    if ([-4, -3, -2, -1, 1, 2, 3, 4].some((k) => Number.isNaN(f(best + k * ulp))) && Number.isFinite(f(best - wide)) && Number.isFinite(f(best + wide))) return
     if (!roots.some((o) => Math.abs(o - best) <= 1e-9 * Math.max(1, Math.abs(best)))) roots.push(best)
   }
 
+  /**
+   * Far out, rounding alone can make (1 + 1/x)ˣ − e change sign, and terms such as e⁻ˣ fade until a sum
+   * of positive terms seems to touch 0. A root there must stand out: |f| grows steadily on both sides.
+   */
+  const clear = (a: number, x: number, b: number): boolean => Math.abs(x) <= trust || [a, b].every((t) => {
+    const ys = [0, 0.25, 0.5, 0.75, 1].map((k) => f(x + k * (t - x)))
+    const jitter = [1, 2, 3, 5, 7, 11].map((k) => Math.abs(f(x + k * 1e-5 * (t - x))))
+    return Math.max(...jitter) < 0.01 * Math.abs(ys[4]) && ys.every((y, i) => i === 0 || (Math.abs(y) > Math.abs(ys[i - 1]) && y * ys[4] > 0))
+  })
+
   /** Crossing between a and b: a true root shrinks towards 0, a jump or a pole does not. */
   const cross = (a: number, b: number) => {
-    const x = bisect(f, a, b)
-    const y = Math.abs(f(x))
+    const [x, beside] = squeeze(f, a, b)
+    const y = Math.max(Math.abs(f(x)), Math.abs(f(beside)))
     const start = Math.max(Math.abs(f(a)), Math.abs(f(b)))
     // At a vertical tangent, as in ∛(x − 1), even neighbouring doubles leave a visible remainder.
     const near = 1e-8 * Math.max(1, Math.abs(x))
@@ -178,15 +270,8 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[]): Found {
       const d = Math.min(0.25, (b - a) / 16)
       const side = [x - d, x + d].find((t) => same(t) && same(x + (t - x) / 2))
       if (side !== undefined) stretch(side, side)
-      else add(x, true)
+      else if (clear(a, x, b)) add(x, true)
     }
-  }
-
-  /** Last point from `inside` towards `outside` where the test still holds. */
-  const edge = (test: (x: number) => boolean, inside: number, outside: number): number => {
-    let [p, q] = [inside, outside]
-    for (let i = 0; i < 200; i++) { const m = p + (q - p) / 2; if (m === p || m === q) break; if (test(m)) p = m; else q = m }
-    return p
   }
 
   /** Records the stretch around [a, b] on which both sides agree, unless that is only lost precision. */
@@ -203,7 +288,9 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[]): Found {
         inside = outside
         step *= 2
       }
-      const x = edge(same, inside, outside)
+      const [x, past] = edge(same, inside, outside)
+      // Running out of numbers is not the end of the solutions.
+      if (Math.abs(x) > 1 && overflows(x, past)) return { x: dir * Infinity, closed: false }
       const tidy = snap(x, 1e-9)
       return { x: Math.abs(tidy - x) < 0.001 * Math.abs(x - from) || same(tidy) ? tidy : x, closed: same(tidy) }
     }
@@ -215,10 +302,14 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[]): Found {
     const past = ([p, q] as const).map(({ x }, i) => {
       if (!Number.isFinite(x)) return Infinity
       const t = x + (i ? 0.01 : -0.01) * Math.min(width || Infinity, Math.max(1, Math.abs(x)))
-      return Math.abs(f(t)) / Math.max(Math.abs(l(t)), Math.abs(r(t)))
+      return Math.abs(f(t)) / size(t)
     })
-    if (past.some((y) => y < 1e-12)) {
-      if (width && !past.some(Number.isNaN) && same((p.x + q.x) / 2)) add((p.x + q.x) / 2)
+    const [from, to] = [Math.max(p.x, xs[0]), Math.min(q.x, xs[n - 1])]
+    const blurred = to - from < BLUR * Math.max(1, Math.abs(from))
+    if (blurred || past.some((y) => y < 1e-12)) {
+      // The root sits in the middle, unless the search began or ended on it.
+      const x = [xs[0], xs[n - 1]].find((t) => t >= a && t <= b) ?? (from + to) / 2
+      if (Math.abs(x) <= trust && (blurred || (width && !past.some(Number.isNaN))) && same(x)) add(x)
       return
     }
     stretches.push({ lo: p.x, hi: q.x, loClosed: p.closed, hiClosed: q.closed })
@@ -230,11 +321,12 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[]): Found {
       while (j + 1 < n && zero[j + 1]) j++
       // Both sides underflowing to 0 far from the origin is not a solution.
       const outside = [i - 1, j + 1].filter((k) => k >= 0 && k < n && ok[k])
-      const underflow = ls[i] === 0 && rs[i] === 0 && outside.some((k) => ys[k] !== 0 && Math.abs(ys[k]) < 1e-200)
+      // A narrow run is different: x⁴ underflows close to 0 because 0 is the root.
+      const underflow = xs[j] - xs[i] >= BLUR && ls[i] === 0 && rs[i] === 0 && outside.some((k) => ys[k] !== 0 && Math.abs(ys[k]) < 1e-200)
       if (!underflow) {
         const wide = j > i || [i - 1, i + 1].some((k) => k >= 0 && k < n && same(xs[i] + (xs[k] - xs[i]) / 2) && same(xs[i] + (xs[k] - xs[i]) / 4))
-        if (wide && (j === i || same((xs[i] + xs[i + 1]) / 2))) stretch(xs[i], xs[j])
-        else for (let k = i; k <= j; k++) add(xs[k])
+        if (wide && (j === i || xs[j] - xs[i] < BLUR || same((xs[i] + xs[i + 1]) / 2))) stretch(xs[i], xs[j])
+        else for (let k = i; k <= j; k++) if (clear(xs[k - 1] ?? xs[k], xs[k], xs[k + 1] ?? xs[k])) add(xs[k])
       }
       i = j
       continue
@@ -243,7 +335,7 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[]): Found {
     if (ok[i] !== ok[i - 1] && !zero[i - 1]) {
       // The domain begins or ends here; √(x − 1/3) = 0 has its only root right at the edge.
       const [inn, out] = ok[i] ? [i, i - 1] : [i - 1, i]
-      const x = edge((t) => Number.isFinite(f(t)), xs[inn], xs[out])
+      const [x] = edge((t) => Number.isFinite(f(t)), xs[inn], xs[out])
       const y = f(x)
       // Measured close by as well, since the sample itself may sit next to a pole.
       const nearby = Math.min(...[1, 0.1, 0.01].map((k) => Math.abs(f(x + k * (xs[inn] - x)))))
@@ -266,9 +358,11 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[]): Found {
     const incline: Fn1 = (t) => dip(t + h) - dip(t - h)
     const [p, q] = [m - 40 * h, m + 40 * h]
     if (incline(p) * incline(q) < 0) { const z = refineRoot(incline, p, q); if (Math.abs(dip(z)) <= Math.abs(dip(m)) + 1e-15 * Math.abs(l(m))) m = z }
-    if (Math.abs(dip(m)) <= 1e-12 * Math.max(Math.abs(l(m)), Math.abs(r(m))) || Math.abs(dip(m)) <= 1e-13 * Math.min(a, c)) add(m)
+    // The curve touches 0 when its terms cancel, or when each of them is 0 there: e⁻ˣ + cos²(x) never is.
+    const vanish = () => terms.every((t) => Math.abs(t(m)) <= 1e-9 * Math.min(Math.abs(t(xs[i - 2])), Math.abs(t(xs[i]))) || t(m) === 0)
+    if ((Math.abs(dip(m)) <= 1e-12 * size(m) || vanish()) && clear(xs[i - 2], m, xs[i])) add(m)
   }
   roots.sort((p, q) => p - q)
   const kept = roots.filter((x) => !stretches.some((s) => x >= s.lo && x <= s.hi))
-  return { roots: kept, stretches, always: zero.every(Boolean) }
+  return { roots: kept, stretches }
 }
