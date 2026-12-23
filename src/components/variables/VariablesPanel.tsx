@@ -4,7 +4,7 @@ import { freeVars, CONSTANTS, GREEK } from '@/engine/names'
 import { parse } from '@/engine/parser'
 import { formatNumber } from '@/engine/format'
 import { nameLatex } from '@/engine/latex'
-import { checkName, type VarDef } from '@/engine/variables'
+import { checkName, type Slider, type VarDef } from '@/engine/variables'
 import { fmt, useLang, useT } from '@/i18n'
 import { useCalc } from '@/store/calculator'
 import { useGraph } from '@/store/graph'
@@ -107,6 +107,14 @@ export const VariableRow = memo(function VariableRow({ def, compact = false }: {
   const literal = def.expr.trim() !== '' && Number.isFinite(Number(def.expr))
   const s = def.slider
   const n = typeof value === 'number' ? value : 1
+  // The value always lies on its track. A limit on the far side of it waits until it is fully typed ("1" on the way
+  // to "15" must not touch a 12) and then takes the value along.
+  const limits = (next: Slider) => {
+    if (next.min >= next.max) return
+    setSlider(def.name, next)
+    const kept = Math.min(next.max, Math.max(next.min, n))
+    if (kept !== n) setVar(def.name, numText(kept))
+  }
 
   return (
     <li className={`px-3 py-2 ${lit ? 'bg-warn-soft' : ''}`} onPointerEnter={() => setHighlight(def.name)} onPointerLeave={() => setHighlight(null)}>
@@ -124,14 +132,14 @@ export const VariableRow = memo(function VariableRow({ def, compact = false }: {
       {s && literal && (
         <div dir="ltr" className="flex items-center gap-2 ps-1 text-xs text-ink-2">
           <button type="button" className="min-h-6 min-w-7 font-mono hover:text-accent" aria-expanded={range} aria-label={t.vars.min} onClick={() => setRange(!range)}>{numText(s.min)}</button>
-          <input type="range" className="range min-w-0 flex-1" aria-label={def.name} min={s.min} max={s.max} step={playing ? 'any' : s.step} value={n} onChange={(e) => { if (playing) togglePlay(def.name); setVar(def.name, numText(Number(e.target.value))) }} />
+          <input type="range" className="range min-w-0 flex-1" aria-label={def.name} min={Math.min(s.min, n)} max={Math.max(s.max, n)} step={playing ? 'any' : s.step} value={n} onChange={(e) => { if (playing) togglePlay(def.name); setVar(def.name, numText(Number(e.target.value))) }} />
           <button type="button" className="min-h-6 min-w-7 font-mono hover:text-accent" aria-expanded={range} aria-label={t.vars.max} onClick={() => setRange(!range)}>{numText(s.max)}</button>
         </div>
       )}
       {s && literal && range && (
         <div className="mt-1 grid grid-cols-3 gap-2">
-          <label className="label">{t.vars.min}<NumberField className="!min-h-8 text-sm" value={s.min} valid={(v) => v < s.max} onChange={(min) => setSlider(def.name, { ...s, min })} /></label>
-          <label className="label">{t.vars.max}<NumberField className="!min-h-8 text-sm" value={s.max} valid={(v) => v > s.min} onChange={(max) => setSlider(def.name, { ...s, max })} /></label>
+          <label className="label">{t.vars.min}<NumberField className="!min-h-8 text-sm" value={s.min} valid={(v) => v < s.max && (playing || v <= n)} onChange={(min) => setSlider(def.name, { ...s, min })} onSettle={(min) => limits({ ...s, min })} /></label>
+          <label className="label">{t.vars.max}<NumberField className="!min-h-8 text-sm" value={s.max} valid={(v) => v > s.min && (playing || v >= n)} onChange={(max) => setSlider(def.name, { ...s, max })} onSettle={(max) => limits({ ...s, max })} /></label>
           <label className="label">{t.vars.step}<NumberField className="!min-h-8 text-sm" value={s.step} valid={(v) => v > 0} onChange={(step) => setSlider(def.name, { ...s, step })} /></label>
         </div>
       )}

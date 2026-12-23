@@ -81,6 +81,26 @@ describe('keypad', () => {
     press('Clear memory'); set('Ans'); press('Add to memory')
     expect(useCalc.getState().memory! / kept).toBeCloseTo(1, 9)
   })
+  it.each([
+    ['3', 0, 5, '(5)3', 15], ['a', 1, 5, 'a(5)', 10], ['a', 0, 5, '(5)a', 10], ['Ans', 3, 5, 'Ans(5)', 35], ['π', 1, 2, 'π(2)', 2 * Math.PI], ['(1+1)', 5, 5, '(1+1)(5)', 10],
+    ['12', 1, 5, '1(5)2', 10], ['3!', 2, 5, '3!(5)', 30], ['4+', 2, 5, '4+5', 9], ['2^', 2, 5, '2^5', 32], ['2E', 2, 5, '2E5', 200000], ['2E', 2, -5, '2E-5', 0.00002], ['log_', 4, 2, 'log_2', null], ['3', 0, 8.1e-8, '(8.1E-8)3', 2.43e-7],
+  ])('recalls memory into %s at %i as a factor, never as part of a number or name', (src, caret, m, out, value) => {
+    act(() => { useVars.getState().setVar('a', '2'); useCalc.getState().replaceAll({ input: '', memory: m, entries: [entry('7', 0)] }) })
+    render(<App />)
+    act(() => useCalc.getState().setInput(src, caret))
+    press('Recall memory')
+    expect(input()).toBe(out)
+    if (value === null) return
+    act(() => useCalc.getState().setMemory(null))
+    press('Add to memory')
+    expect(useCalc.getState().memory! / value).toBeCloseTo(1, 9)
+  })
+  it('replaces a selection between two digits with a factor', () => {
+    render(<App />)
+    act(() => { useCalc.getState().setMemory(5); useCalc.getState().setInput('2+3', [1, 2]) })
+    press('Recall memory')
+    expect(input()).toBe('2(5)3')
+  })
   it('shows the caret it moves', () => {
     screenOf(390, 844)
     render(<App />)
@@ -137,6 +157,41 @@ describe('variables', () => {
     fireEvent.change(screen.getByLabelText(/Value for/), { target: { value: '2b' } })
     expect(useVars.getState().playing).toEqual([])
     expect(useVars.getState().defs[0].expr).toBe('2b')
+  })
+  describe('slider limits past the value', () => {
+    const def = () => useVars.getState().defs[0]
+    const open = (v: string) => {
+      act(() => useVars.getState().setVar('a', v, { min: -10, max: 20, step: 0.1 }))
+      render(<App />)
+      fireEvent.click(screen.getByRole('button', { name: 'Min' }))
+      return { min: screen.getByLabelText('Min', { selector: 'input' }), max: screen.getByLabelText('Max', { selector: 'input' }), track: screen.getByRole<HTMLInputElement>('slider', { name: 'a' }) }
+    }
+    it('moves the value to a lower limit set above it', () => {
+      const { min, track } = open('2')
+      fireEvent.change(min, { target: { value: '3' } }); fireEvent.blur(min)
+      expect(def()).toMatchObject({ expr: '3', slider: { min: 3, max: 20 } })
+      expect(track.value).toBe('3')
+    })
+    it('moves the value to an upper limit set below it, on Enter too', () => {
+      const { max } = open('12')
+      fireEvent.change(max, { target: { value: '5' } }); fireEvent.keyDown(max, { key: 'Enter' })
+      expect(def()).toMatchObject({ expr: '5', slider: { min: -10, max: 5 } })
+    })
+    it('leaves the value alone while a limit is half typed', () => {
+      const { max } = open('12')
+      for (const value of ['1', '15']) {
+        fireEvent.change(max, { target: { value } })
+        expect(def().expr).toBe('12')
+        expect(def().slider!.max).toBeGreaterThanOrEqual(12)
+      }
+      fireEvent.blur(max)
+      expect(def()).toMatchObject({ expr: '12', slider: { min: -10, max: 15 } })
+    })
+    it('shows an old slider whose value lies outside it where the value is', () => {
+      act(() => useVars.getState().replaceAll([{ name: 'a', expr: '2', slider: { min: 3, max: 10, step: 0.1 } }]))
+      render(<App />)
+      expect(screen.getByRole<HTMLInputElement>('slider', { name: 'a' }).value).toBe('2')
+    })
   })
   it('does not offer to redefine Ans', () => {
     act(() => useCalc.getState().replaceAll({ input: 'Ans + 1', memory: null, entries: [entry('4', 0)] }))
