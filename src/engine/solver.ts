@@ -6,6 +6,7 @@ import * as X from './exact'
 import type { Exact } from './exact'
 import { nameLatex, toLatex } from './latex'
 import { freeVars, TRIG } from './names'
+import { findRoots, refineRoot, snap } from './numeric'
 import { show } from './present'
 import { print } from './print'
 import { complexRoots, identityPieces, polynomialRoots, searchRoots, squareFree, type Stretch } from './roots'
@@ -321,11 +322,71 @@ const addends = (n: Node): Node[] =>
   n.type === 'paren' || n.type === 'neg' || n.type === 'pos' ? addends(n.arg)
     : n.type === 'bin' && (n.op === '+' || n.op === '-') && n.r.type !== 'percent' ? [...addends(n.l), ...addends(n.r)] : [n]
 
-/** Integrals with x as a bound cost far more per point; a whole search may evaluate their bodies about this often. */
-const SEARCH_BUDGET = 4_000_000
+/** How often a whole search may evaluate the bodies of integrals and the like. */
+const SEARCH_BUDGET = 15_000_000
+
+/**
+ * Equations with x inside a derivative, integral, sum or limit. Such values carry errors of their own: a slope
+ * of 10⁻¹² may stand for 0 or not. So this looks for single roots in one window and claims nothing about stretches.
+ */
+function calculusSearch(left: Node, right: Node, x: string, name: string, steps: Step[], env: Env): EquationResult {
+  let [trig, slopes] = [false, false]
+  for (const side of [left, right]) walk(side, (n) => { if (n.type === 'call') { trig ||= TRIG.has(n.fn); slopes ||= n.fn === 'deriv' } })
+  const turn = env.angle === 'DEG' ? 360 : env.angle === 'GRAD' ? 400 : 2 * Math.PI
+  const window: [number, number] = trig ? [0, turn] : [-100, 100]
+  const scope = numericScope(env)
+  const [l, r] = [left, right].map((n) => compile(n, env.angle, true))
+  const f = (t: number) => {
+    scope[x] = t
+    const y = l(scope) - r(scope)
+    return Number.isFinite(y) ? y : NaN
+  }
+  const before = work
+  for (let i = 0; i <= 40; i++) f(window[0] + ((window[1] - window[0]) * (i + 0.3)) / 41)
+  const samples = Math.max(200, Math.min(trig ? 1440 : 8000, Math.round((SEARCH_BUDGET * 41) / (work - before))))
+  const gap = (window[1] - window[0]) / samples
+  /** A jump over 0, as of floor(x) − 1/2, is as high close by as further away. */
+  const jumps = (t: number): boolean => {
+    const rise = (h: number) => Math.abs(f(t + h) - f(t - h))
+    const around = Math.max(...[t - gap, t + gap].map((u) => Math.abs(f(u))).filter(Number.isFinite), 0)
+    // 8·floor(x) = x² holds at 0 itself, whatever happens beside it.
+    if (rise(1e-9) > 0.5 * rise(1e-7) && rise(1e-7) > 0.01 * around) return Math.abs(f(t)) > 1e-9 * around
+    // Slopes are measured across 0.001, which turns the jump of the slope of |x| into a steep ramp between two levels.
+    const unit = 2.5e-3 * Math.max(1, Math.abs(t))
+    return slopes && [-1, 1].every((side) => Math.abs(f(t + side * unit) - f(t + 4 * side * unit)) < 0.1 * rise(unit)) && rise(unit) > 0.01 * around
+  }
+  let found = findRoots(f, window[0], window[1], samples)
+  // Between the edge of a domain and the next sample: ln(x) = 1 + ∫ has its first root near 0.
+  for (const m of new Set([...edges(left, x, env, turn), ...edges(right, x, env, turn)])) {
+    for (const side of [-1, 1]) {
+      const [p, q] = [m + side * 1e-12 * Math.max(1, Math.abs(m)), m + side * gap]
+      if (Number.isFinite(f(m)) || Math.min(p, q) < window[0] || Math.max(p, q) > window[1] || !(f(p) * f(q) < 0)) continue
+      // Tending to 0 at the edge itself, only rounding gives it a sign there.
+      if (Math.abs(f(p)) < 1e-6 * Math.abs(f(q))) continue
+      const r = refineRoot(f, Math.min(p, q), Math.max(p, q))
+      if (Math.abs(f(r)) <= Math.min(Math.abs(f(p)), Math.abs(f(q))) + 1e-9 && !found.some((o) => Math.abs(o - r) < 1e-6)) found.push(r)
+    }
+  }
+  found.sort((p, q) => p - q)
+  if (found.length <= 100) found = found.filter((t) => !jumps(t))
+  const roots = found.map((r): Solution => {
+    if (trig && env.angle === 'RAD') {
+      const k = snap(r / Math.PI, 1e-9)
+      for (let d = 1; d <= 12; d++) if (Number.isInteger(Math.round(k * d * 1e8) / 1e8)) return { value: k * Math.PI, exact: X.mul(X.rational(Math.round(k * d), d), X.PI_EXACT) }
+    }
+    const s = snap(r, 1e-9)
+    return { value: s, exact: s !== r || Number.isInteger(s) ? rationalize(s) : null }
+  })
+  const [from, to] = window.map((w) => show(w, null, { digits: 5, exact: false }).plain)
+  steps.push({ key: roots.length ? 'intervals' : 'noSolution', params: { a: from, b: to } }, ...rootSteps(roots, name))
+  return { unknown: x, solutions: roots, steps, scope: 'interval', window }
+}
 
 /** Not a polynomial: search one natural window, e.g. a full turn for trig equations, then further out. */
 function numericSearch(left: Node, right: Node, x: string, name: string, steps: Step[], env: Env): EquationResult {
+  let calculus = false
+  for (const side of [left, right]) walk(side, (n) => { if (n.type === 'call' && CALCULUS.has(n.fn) && freeVars(n).has(x)) calculus = true })
+  if (calculus) return calculusSearch(left, right, x, name, steps, env)
   let inTrig = false
   let outside = false
   const look = (n: Node, within: boolean): void => {
@@ -338,22 +399,13 @@ function numericSearch(left: Node, right: Node, x: string, name: string, steps: 
   look(right, false)
   const turn = env.angle === 'DEG' ? 360 : env.angle === 'GRAD' ? 400 : 2 * Math.PI
   const scope = numericScope(env)
-  const at = (n: Node, finest?: number) => { const c = compile(n, env.angle, finest); return (t: number) => { scope[x] = t; return c(scope) } }
-  let [f, g] = [at(left), at(right)]
+  const at = (n: Node) => { const c = compile(n, env.angle); return (t: number) => { scope[x] = t; return c(scope) } }
+  const [f, g] = [at(left), at(right)]
   const even = (a: number, b: number, n: number) => Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n)
-
-  let calculus = false
-  for (const side of [left, right]) walk(side, (n) => { if (n.type === 'call' && CALCULUS.has(n.fn) && freeVars(n).has(x)) calculus = true })
-  const measure = () => { const before = work; if (calculus) even(-97.3, 98.1, 40).forEach((t) => { f(t); g(t) }); return (work - before) / 41 }
-  let cost = measure()
-  // Too dear to look everywhere: one window, with as many points as there is time for.
-  const dear = cost > 50
-  if (dear) { [f, g] = [at(left, 1e-11), at(right, 1e-11)]; cost = measure() }
-  const points = Math.max(200, Math.min(8000, Math.round(SEARCH_BUDGET / cost / 200) * 100))
 
   // A root can hide right beside a pole or at the edge of the domain, so look closely there too.
   const marks = [...new Set([...edges(left, x, env, turn), ...edges(right, x, env, turn)])]
-  const close = cost > 1000 ? [] : marks.flatMap((m) => {
+  const close = marks.flatMap((m) => {
     // Around 0 numbers can be far smaller: ln(x) = −50 is solved by 2 · 10⁻²².
     const steps = m === 0 ? Array.from({ length: 120 }, (_, i) => 10 ** (-1 - i / 2)) : Array.from({ length: 17 }, (_, i) => Math.max(1, Math.abs(m)) * 10 ** (-1 - i / 2))
     return [m, ...steps.flatMap((d) => [m - d, m + d])]
@@ -362,16 +414,14 @@ function numericSearch(left: Node, right: Node, x: string, name: string, steps: 
     const [a, b] = [xs[0], xs[xs.length - 1]]
     return close.length ? [...new Set([...xs, ...close.filter((t) => t > a && t < b)])].sort((p, q) => p - q) : xs
   }
-  // An integral over waves is a wave as well, so a full turn is the natural window for it too.
-  if (dear && [left, right].some((side) => { let hit = false; walk(side, (n) => { if (n.type === 'call' && TRIG.has(n.fn)) hit = true }); return hit })) [inTrig, outside] = [true, false]
   const periodic = inTrig && !outside
   let window: [number, number] = periodic ? [0, turn] : inTrig ? [-turn, turn] : [-100, 100]
-  const core = even(window[0], window[1], Math.min(inTrig ? 2880 : 8000, dear ? points : Infinity))
+  const core = even(window[0], window[1], inTrig ? 2880 : 8000)
   // Ever larger steps out to ±10⁹, since log(x) = 3 is solved by 1000.
-  const far = inTrig || dear ? [] : Array.from({ length: 1700 }, (_, i) => 100 * 1.0095 ** (i + 1))
+  const far = inTrig ? [] : Array.from({ length: 1700 }, (_, i) => 100 * 1.0095 ** (i + 1))
   const samples = grid([...far.map((t) => -t).reverse(), ...core, ...far])
 
-  const terms = [...addends(left), ...addends(right)].map((n) => at(n, dear ? 1e-11 : undefined))
+  const terms = [...addends(left), ...addends(right)].map(at)
   const parts: Node[] = []
   const collect = (n: Node): void => {
     if (n.type === 'call' && CALCULUS.has(n.fn)) return
@@ -382,7 +432,7 @@ function numericSearch(left: Node, right: Node, x: string, name: string, steps: 
   collect(right)
   let measured: ((t: number) => number)[] | undefined
   const overflows = (p: number, q: number) => {
-    measured ??= parts.map((n) => at(n))
+    measured ??= parts.map(at)
     const extreme = (y: number) => Math.abs(y) === Infinity || (y !== 0 && Math.abs(y) < 1e-290)
     return Math.abs(p) > 1e-100 && measured.some((c) => extreme(c(p)) || extreme(c(q)))
   }
@@ -410,7 +460,7 @@ function numericSearch(left: Node, right: Node, x: string, name: string, steps: 
 
   let found = searchRoots(f, g, samples, clues)
   // Few samples per wave would mistake the waves of a trig function for others, so the grid stays fine.
-  for (let turns = 4; inTrig && outside && !dear && turns <= 64 && !found.roots.length && !found.stretches.length; turns *= 4) {
+  for (let turns = 4; inTrig && outside && turns <= 64 && !found.roots.length && !found.stretches.length; turns *= 4) {
     window = [-turns * turn, turns * turn]
     found = searchRoots(f, g, grid(even(window[0], window[1], turns * 720)), clues)
   }

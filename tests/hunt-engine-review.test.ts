@@ -126,6 +126,53 @@ describe('integrals', () => {
   it.each(['int(1/x,x,1,∞)', 'int(1/x,x,0,1)', 'int(cos(x)+x,x,0,∞)', 'int(1/x,x,-1,2)'])('%s does not', (src) => expect(codes(src)).toContain('NO_CONVERGE'))
 })
 
+describe('equations with a slope, integral or limit inside', () => {
+  const grad = emptyEnv({ angle: 'GRAD' })
+  const quickly = (src: string, want: number[], env: Env, ms: number) => {
+    const start = performance.now()
+    solves(src, want, env)
+    expect(performance.now() - start, `time for ${src}`).toBeLessThan(ms)
+  }
+
+  it.each<[string, number[]]>([
+    ['deriv(sin(t),t,x)=0', [1, 3]], ['deriv(cos(t),t,x)=0', [0, 2, 4]], ['deriv(sin(t)^2,t,x)=0', [0, 1, 2, 3, 4]],
+    ['deriv(sin(t)+cos(t),t,x)=0', [0.5, 2.5]], ['deriv(cos(2t),t,x)=0', [0, 1, 2, 3, 4]], ['deriv(sin(t),t,x)=0.5', []],
+  ])('%s within one turn', (src, quarters) => {
+    quickly(src, quarters.map((q) => q * 90), deg, 1500)
+    quickly(src, quarters.map((q) => q * 100), grad, 1500)
+  })
+
+  // The slope fades out far away, but it is 0 only at the extremum.
+  it.each<[string, number[]]>([
+    ['deriv(t*e^(-t),t,x)=0', [1]], ['deriv(t^2*e^(-t),t,x)=0', [0, 2]], ['deriv(t*e^t,t,x)=0', [-1]], ['deriv((t-3)*e^t,t,x)=0', [2]],
+    ['deriv(e^(2t)-4e^t,t,x)=0', [Math.LN2]], ['deriv(ln(t)/t,t,x)=0', [Math.E]], ['deriv(e^t,t,x)=0', []],
+  ])('%s has no other solutions', (src, want) => solves(src, want))
+
+  it.each<[string, number[]]>([
+    ['int(t-2,t,2,x)=0', [2]], ['int(2t-6,t,3,x)=0', [3]], ['int(ln(t),t,1,x)=0', [1]], ['int(1/t-1,t,1,x)=0', [1]], ['int(sin(t),t,π,x)=0', [PI]],
+    ['int(cos(t),t,π/2,x)=0', [PI / 2]], ['int(t^2-4,t,2,x)=0', [-4, 2]], ['int(3t^2-6t,t,2,x)=0', [-1, 2]], ['int(ln(t),t,1,x)=1', [Math.E]],
+  ])('%s, though the integrand is 0 at a bound', (src, want) => solves(src, want))
+
+  it('finds inflection points', () => {
+    solves('deriv(deriv(t^3-3t^2,t,s),s,x)=0', [1])
+    solves('deriv(deriv(t^3-6t^2+9t,t,s),s,x)=0', [2])
+  })
+
+  it.each<[string, number[]]>([['int(int(t*s,t,0,x),s,0,x)=4', [-2, 2]], ['int(int(t+s,t,0,x),s,0,x)=8', [2]], ['int(int(1,t,0,s),s,0,x)=2', [-2, 2]]])('%s does not freeze', (src, want) => quickly(src, want, rad, 10_000))
+
+  it('takes no jump and no pole for a solution', () => {
+    solves('deriv(|t|,t,x)=0', [])
+    solves('deriv(|t^2-4|,t,x)=0', [0])
+    solves('deriv(1/t^2,t,x)=0', [])
+    solves('floor(x)-1/2+0*sum(k*x,k,1,2)=0', [])
+  })
+  it('keeps solutions at a jump or beside a pole', () => {
+    solves('8floor(x)=int(t,t,0,x)*x^(1/3)', [-8.4141935273, -8, 0, 7.5550317784, 8])
+    solves('ln(x)=int(t,t,0,x)-12', [0.0000061442, 5.2256242229])
+    expect(roots('2^(3x)*floor(x)-sum((x-k)^2,k,1,3)/cos(x/2)=(1/2-x)/sin(4x)')).toContainEqual(expect.closeTo(5.4977898522, 8))
+  })
+})
+
 describe('jumps inside an integral', () => {
   // Jumps placed evenly around the middle of a panel, or beyond its last sample, used to go unnoticed.
   it.each<[string, number]>([

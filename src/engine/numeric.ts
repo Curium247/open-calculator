@@ -285,8 +285,7 @@ export function integrate(f: Fn1, a: number, b: number, tol = 1e-11, nested = fa
   if (!Number.isFinite(a) || !Number.isFinite(b)) {
     const from = Number.isFinite(a) ? a : Number.isFinite(b) ? b : 0
     sum = [...(b === Infinity ? [tail(f, from, 1, nested)] : []), ...(a === -Infinity ? [tail(f, from, -1, nested)] : [])]
-  } else if (b - a <= 64 || (tol > 1e-12 && !nested)) {
-    // A search asks for thousands of integrals and gets by with a coarser start.
+  } else if (b - a <= 64) {
     sum = [piece(f, a, b, b - a <= 8 || tol > 1e-12 ? 4 : 16, tol)]
   } else {
     // A wide range can hide a narrow peak between sample points, so look closely around the origin.
@@ -298,6 +297,16 @@ export function integrate(f: Fn1, a: number, b: number, tol = 1e-11, nested = fa
   const v = sum.reduce((s, p) => s + p.v, 0)
   // Areas that cancel leave rounding dust behind.
   return Math.abs(v) <= (nested ? tol : 1e-14) * sum.reduce((s, p) => s + p.size, 0) ? 0 : v
+}
+
+/** For searches: a coarse start, and one substitution for a whole ray. */
+export function integrateQuick(f: Fn1, a: number, b: number, tol: number): number {
+  if (a === b) return Number.isFinite(a) ? 0 : NaN
+  if (a > b) return -integrateQuick(f, b, a, tol)
+  if (Number.isNaN(a) || Number.isNaN(b)) return NaN
+  if (Number.isFinite(a) && Number.isFinite(b)) return piece(f, a, b, 4, tol).v
+  const from = Number.isFinite(a) ? a : Number.isFinite(b) ? b : 0
+  return (b === Infinity ? squeezed((t) => f(from + t)).v : 0) + (a === -Infinity ? squeezed((t) => f(from - t)).v : 0)
 }
 
 /** Central difference with one Richardson step; about 10 significant digits on smooth functions. */
@@ -457,7 +466,7 @@ export function findRoots(f: Fn1, a: number, b: number, samples = 800): number[]
       const r = refineRoot(f, xs[i - 1], xs[i])
       // A pole also changes sign, but |f| blows up there instead of vanishing.
       if (Math.abs(f(r)) <= Math.min(Math.abs(ys[i]), Math.abs(ys[i - 1])) + 1e-9) add(r)
-    } else if (i > 1 && ys[i - 1] !== 0 && ys[i - 2] !== 0 && Math.abs(ys[i - 1]) <= Math.abs(ys[i]) && Math.abs(ys[i - 1]) <= Math.abs(ys[i - 2])) {
+    } else if (i > 1 && ys[i - 1] !== 0 && ys[i - 2] !== 0 && (ys[i - 1] !== ys[i] || ys[i - 1] !== ys[i - 2]) && Math.abs(ys[i - 1]) <= Math.abs(ys[i]) && Math.abs(ys[i - 1]) <= Math.abs(ys[i - 2])) {
       const m = minimize((x) => Math.abs(f(x)), xs[i - 2], xs[i])
       const size = Math.max(Math.abs(ys[i]), Math.abs(ys[i - 2]))
       if (Math.abs(f(m)) < 1e-10 * Math.max(1, size)) add(m)
