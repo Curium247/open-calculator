@@ -1,7 +1,7 @@
 import type { Node, RelNode } from '@/engine/ast'
 
 /** A fraction of whole numbers of any length. Not reduced; the denominator is positive. */
-interface Fraction { n: bigint; d: bigint }
+export interface Fraction { n: bigint; d: bigint }
 
 /** Beyond this many digits the working would take noticeable time. */
 const DIGITS = 20000
@@ -9,15 +9,23 @@ const DIGITS = 20000
 /** The number as it is written: 0.37 is 37/100. */
 function fromNumber(x: number): Fraction {
   const [, sign, front, back = '', e = '0'] = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(x))!
-  const n = BigInt(sign + front + back), power = Number(e) - back.length
+  return fromDigits(sign + front + back, Number(e) - back.length)
+}
+
+/** Digits times a power of ten: '-1025' and -2 for −10.25. */
+export function fromDigits(digits: string, power: number): Fraction {
+  const n = BigInt(digits)
   return power < 0 ? { n, d: 10n ** BigInt(-power) } : { n: n * 10n ** BigInt(power), d: 1n }
 }
 
 /** Exact value of the kinds of expression our whole-number formulas are made of; null for anything else. */
-function exactly(node: Node, vars: Record<string, number>): Fraction | null {
+function exactly(node: Node, vars: Record<string, number | Fraction>): Fraction | null {
   switch (node.type) {
     case 'num': return fromNumber(node.value)
-    case 'var': return Object.hasOwn(vars, node.name) ? fromNumber(vars[node.name]) : null
+    case 'var': {
+      const v = Object.hasOwn(vars, node.name) ? vars[node.name] : null
+      return typeof v === 'number' ? fromNumber(v) : v
+    }
     case 'paren': case 'pos': return exactly(node.arg, vars)
     case 'neg': { const a = exactly(node.arg, vars); return a && { n: -a.n, d: a.d } }
     case 'call': {
@@ -60,7 +68,7 @@ function toNumber({ n, d }: Fraction): number {
 }
 
 /** How far apart the two sides are, with no rounding on the way: 0 only when they are equal. Null when that cannot be worked out. */
-export function exactGap(eq: RelNode, vars: Record<string, number>): number | null {
+export function exactGap(eq: RelNode, vars: Record<string, number | Fraction>): number | null {
   const [l, r] = [exactly(eq.l, vars), exactly(eq.r, vars)]
   if (!l || !r) return null
   const n = l.n * r.d - r.n * l.d
