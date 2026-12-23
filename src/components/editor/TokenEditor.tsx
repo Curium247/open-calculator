@@ -8,6 +8,8 @@ import { formatNumber } from '@/engine/format'
 import { nameLatex } from '@/engine/latex'
 import { INV_TRIG, isConstant, TRIG } from '@/engine/names'
 import { fmt, useT } from '@/i18n'
+import { useBack } from '@/lib/back'
+import { insets } from '@/lib/insets'
 import { defaultSlider, numText, useEnv, useVars } from '@/store/variables'
 import { Tex } from '../common/Tex'
 import type { ActiveToken } from './EditableMath'
@@ -34,6 +36,7 @@ export function TokenEditor({ token, src, node, axes, anchor, onChange, onClose 
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   const touched = useRef(false)
   const { kind, span } = token
+  useBack(true, () => onClose(true))
 
   const change = (next: string, at: Span) => {
     if (next === src) return
@@ -51,9 +54,11 @@ export function TokenEditor({ token, src, node, axes, anchor, onChange, onClose 
       // Sit under the whole line, answer included, so its effect stays visible while editing.
       const f = anchor.current?.closest('[data-frame]')?.getBoundingClientRect() ?? r
       const [w, h] = [c.offsetWidth, c.offsetHeight]
-      const above = f.bottom + h + 14 > window.innerHeight && f.top - h - 14 > 0
+      const safe = insets()
+      const floor = window.innerHeight - safe.bottom
+      const above = f.bottom + h + 14 > floor && f.top - h - 14 > safe.top
       const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8)
-      const top = above ? f.top - h - 6 : Math.min(f.bottom + 6, window.innerHeight - h - 8)
+      const top = above ? f.top - h - 6 : Math.min(f.bottom + 6, floor - h - 8)
       setPos((p) => (p && p.left === left && p.top === top ? p : { left, top }))
     }
     place()

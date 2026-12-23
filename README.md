@@ -1,6 +1,6 @@
 # Open Calculator
 
-An open-source scientific and graphing calculator for high-school maths. It runs in the browser, works offline, and speaks English and Hebrew.
+An open-source scientific and graphing calculator for high-school maths. It runs in the browser and as an Android app, works offline, and speaks English and Hebrew.
 
 Click any number, operator or variable **inside a rendered equation** to change it. Results and graphs follow as you go.
 
@@ -60,6 +60,21 @@ npm run dev
 
 `dist/` is a static site, so any web host will do. When it is served from a sub-path, set `BASE_PATH` at build time, for example `BASE_PATH=/open-calculator/ npm run build`. The included **Deploy to GitHub Pages** workflow does this for you: choose *Settings → Pages → Source: GitHub Actions*, then run it from the Actions tab.
 
+## Android app
+
+The same calculator, packaged with [Capacitor](https://capacitorjs.com) for phones and tablets on Android 8 or newer. It asks for no permissions, not even internet access. Compared with the website, it saves exports through Android's file picker, shares graphs through the share sheet, opens `opencalc://` graph links, and closes panels with the Back button.
+
+You need Node.js 24.15 or newer, JDK 21 and the Android SDK (platform 37), with `ANDROID_HOME` pointing at the SDK.
+
+```sh
+npm install
+npm run android:apk
+```
+
+The APK appears at `android/app/build/outputs/apk/debug/app-debug.apk`. Copy it to a device and open it, or run `adb install` on it. To work in Android Studio instead, run `npm run android:sync` and open the `android/` folder. Run that command again after changing anything in `src/`.
+
+`./gradlew bundleRelease`, run from `android/`, makes a Play Store bundle. To sign it, set `ANDROID_KEYSTORE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Keep the key out of the repository. The version comes from `package.json`.
+
 ## Keyboard
 
 Just start typing. `Ctrl` is `⌘` on a Mac.
@@ -102,10 +117,11 @@ src/
   components/   interface, grouped by feature
   i18n/         English and Hebrew text
   themes/       theme list
+android/        Android project: file saving, system bars, icon, device tests
 tests/          Vitest suites
 ```
 
-Everything you enter stays in your browser's local storage.
+Everything you enter stays on your device, in the browser's or the app's local storage. In the app, Android's own backup includes it if you have that turned on.
 
 ## Contributing
 

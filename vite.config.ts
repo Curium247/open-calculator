@@ -7,12 +7,14 @@ import { defineConfig } from 'vitest/config'
 // GitHub Pages serves the app from /<repo>/, so deploy.yml sets BASE_PATH.
 const base = process.env.BASE_PATH ?? '/'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base,
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
+      // The Android app ships its files inside the APK, where a second cache could only go stale.
+      disable: mode === 'android',
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest: {
@@ -33,6 +35,7 @@ export default defineConfig({
         ],
       },
       workbox: {
+        globIgnores: ['unsupported.html'],
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         maximumFileSizeToCacheInBytes: 4_000_000,
       },
@@ -41,6 +44,7 @@ export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   build: {
     target: 'es2022',
+    outDir: mode === 'android' ? 'dist-android' : 'dist',
     // Libraries change rarely, so they get their own long-lived chunks.
     rolldownOptions: { output: { codeSplitting: { groups: [
       { name: 'math', test: /node_modules[\\/](mathjs|fraction\.js|decimal\.js|complex\.js|typed-function|@babel)[\\/]/ },
@@ -53,4 +57,4 @@ export default defineConfig({
     include: ['tests/**/*.test.{ts,tsx}'],
     setupFiles: ['tests/setup.ts'],
   },
-})
+}))

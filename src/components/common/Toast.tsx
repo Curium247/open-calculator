@@ -12,7 +12,7 @@ export function Toast() {
   }, [toast])
   const show = toast && toast.tick !== gone
   return (
-    <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-5 z-[80] flex justify-center px-4">
+    <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-[calc(1.25rem+var(--safe-bottom))] z-[80] flex justify-center px-4">
       <AnimatePresence>
         {show && (
           <motion.div key={toast.tick} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.18 }} className="rounded-ctl bg-ink px-4 py-2.5 text-sm font-medium text-bg shadow-float">

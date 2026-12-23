@@ -20,6 +20,7 @@ import { useAppearance } from './hooks/useAppearance'
 import { useDesktop, useMedia } from './hooks/useMedia'
 import { useShortcuts } from './hooks/useShortcuts'
 import { useT } from './i18n'
+import { useBack } from './lib/back'
 import { useCalc } from './store/calculator'
 import { useSettings } from './store/settings'
 import { animateSliders, useVars } from './store/variables'
@@ -58,7 +59,7 @@ export function App() {
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded-ctl focus:bg-raised focus:p-3">{t.app.skip}</a>
       <div className="flex h-full flex-col">
         <Header mode={mode} />
-        <main id="main" className="min-h-0 flex-1 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3 sm:pb-3">
+        <main id="main" className="min-h-0 flex-1 px-2 pb-[max(0.5rem,var(--safe-bottom))] sm:px-3 sm:pb-[max(0.75rem,var(--safe-bottom))]">
           {mode === 'graphing' && <GraphView stacked={!desktop} />}
           {mode === 'standard' && (desktop ? <Desktop /> : <Phone />)}
           {mode === 'split' && (
@@ -104,6 +105,7 @@ function Phone() {
   const t = useT()
   const [tab, setTab] = useState<'calc' | 'history' | 'vars'>('calc')
   const lines = useCalc((s) => s.entries.length)
+  useBack(tab !== 'calc', () => setTab('calc'))
   return (
     <div className="mx-auto flex h-full max-w-2xl flex-col gap-2">
       <Segmented wide size="sm" label={t.common.more} value={tab} onChange={setTab} options={[{ value: 'calc', label: t.mode.standard }, { value: 'history', label: `${t.header.history}${lines ? ` (${lines})` : ''}` }, { value: 'vars', label: t.header.variables }]} />

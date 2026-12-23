@@ -3,6 +3,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { FORMULAS, formulaLatex, searchFormulas } from '@/data/bagrutFormulas'
 import { nameLatex } from '@/engine/latex'
 import { useLang, useT } from '@/i18n'
+import { NATIVE } from '@/lib/platform'
 import { canSplit, plot, setMode, shareGraph, toggleSplit } from '@/lib/actions'
 import { useCalc } from '@/store/calculator'
 import { asFormula, useFormulas } from '@/store/formulas'
@@ -43,7 +44,7 @@ function Palette() {
       act('solver', `${t.tools.title}: ${t.tools.solver}`, () => ui.openTool('solver'), 'system equations solver'), act('matrix', `${t.tools.title}: ${t.tools.matrix}`, () => ui.openTool('matrix'), 'matrix determinant inverse'),
       act('complex', `${t.tools.title}: ${t.tools.complex}`, () => ui.openTool('complex'), 'complex polar cis'), act('units', `${t.tools.title}: ${t.tools.units}`, () => ui.openTool('units'), 'unit converter'),
       act('steps', t.steps_.title, () => ui.openSteps('live'), 'steps hint'), act('work', t.work.title, () => ui.open('workspaces'), 'workspace export import'),
-      act('plot', t.calc.plot, () => plot(useCalc.getState().input), 'plot'), act('share', t.graph.share, shareGraph, 'share url link'), act('cleargraph', t.graph.clear, () => useGraph.getState().clear(), 'clear graph'),
+      act('plot', t.calc.plot, () => plot(useCalc.getState().input), 'plot'), act('share', NATIVE ? t.graph.shareLink : t.graph.share, shareGraph, 'share url link'), act('cleargraph', t.graph.clear, () => useGraph.getState().clear(), 'clear graph'),
       act('clearhist', t.history.clear, () => useCalc.getState().clearHistory(), 'clear history'),
       act('deg', t.header.deg, () => set({ angle: 'DEG' }), 'DEG degrees'), act('rad', t.header.rad, () => set({ angle: 'RAD' }), 'RAD radians'), act('grad', t.header.grad, () => set({ angle: 'GRAD' }), 'GRAD gradians'),
       act('lang', t.header.language, () => set({ lang: lang === 'he' ? 'en' : 'he' }), 'language hebrew english עברית אנגלית'), act('keys', t.shortcuts.title, () => ui.set({ shortcuts: true }), 'keyboard shortcuts help'),

@@ -9,6 +9,7 @@ import { decodeGraph, encodeGraph } from '@/store/share'
 import { useUi } from '@/store/ui'
 import { defaultSlider, useVars } from '@/store/variables'
 import { hasErrors, parse } from '@/engine/parser'
+import { native, NATIVE } from './platform'
 
 /** Things several panels can do; kept together so buttons, shortcuts and the palette stay in step. */
 
@@ -76,25 +77,49 @@ export async function copy(text: string, message?: string): Promise<void> {
   useUi.getState().notify(message ?? t.common.copied)
 }
 
-export function download(name: string, data: Blob | string, type = 'text/plain'): void {
+/** Resolves to false when nothing was saved, because the person cancelled or it failed. */
+export async function download(name: string, data: Blob | string, type = 'text/plain'): Promise<boolean> {
+  if (NATIVE) return onDevice(async (n) => {
+    const saved = await n.saveFile(name, data)
+    if (saved) useUi.getState().notify(DICTS[useSettings.getState().lang].common.saved)
+    return saved
+  })
   const url = URL.createObjectURL(typeof data === 'string' ? new Blob([data], { type: `${type};charset=utf-8` }) : data)
   const a = document.createElement('a')
   a.href = url
   a.download = name
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return true
+}
+
+/** Runs something from the Android bridge and says so if the system refuses. */
+export async function onDevice(run: (n: typeof import('./native')) => Promise<boolean>): Promise<boolean> {
+  try {
+    return await run(await native())
+  } catch {
+    useUi.getState().notify(DICTS[useSettings.getState().lang].common.failed)
+    return false
+  }
 }
 
 export function shareGraph(): void {
   const hash = encodeGraph()
+  const t = DICTS[useSettings.getState().lang]
+  if (NATIVE) { void onDevice(async (n) => { await n.shareText(`${n.LINK}${hash}`, t.graph.shareLink); return true }); return }
   history.replaceState(null, '', hash)
-  void copy(location.href, DICTS[useSettings.getState().lang].graph.shared)
+  void copy(location.href, t.graph.shared)
 }
 
 /** Opens a graph from the address bar, then clears it so a reload keeps later edits. */
 export function loadSharedGraph(): void {
-  const d = decodeGraph(location.hash)
-  if (!d) return
+  if (openSharedGraph(location.hash)) history.replaceState(null, '', location.pathname + location.search)
+}
+
+/** Opens a share link, from the website or the Android app. False if the text is not one. */
+export function openSharedGraph(link: string): boolean {
+  const d = decodeGraph(link.slice(Math.max(0, link.indexOf('#'))).trim())
+  if (!d) return false
   const vars = useVars.getState()
   // Shared values join the visitor's own variables instead of wiping them.
   for (const v of d.vars) { vars.setVar(v.name, v.expr); vars.setSlider(v.name, v.slider) }
@@ -102,8 +127,12 @@ export function loadSharedGraph(): void {
   g.checkpoint()
   useSettings.getState().set({ angle: d.angle, mode: 'graphing', onboarded: true })
   g.replaceAll({ items: d.items, view: g.view })
-  if (d.bounds) useGraph.setState({ pendingFit: d.bounds, size: { w: 0, h: 0 } })
-  history.replaceState(null, '', location.pathname + location.search)
+  if (d.bounds) {
+    // A graph that is not on screen yet has no size to fit to, so the view waits for one.
+    if (!document.querySelector('canvas[role="application"]')) useGraph.setState({ size: { w: 0, h: 0 } })
+    g.fit(...d.bounds)
+  }
+  return true
 }
 
 /** Whether a line is worth offering to plot. */
