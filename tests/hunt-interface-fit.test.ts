@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { markEdges } from '@/components/common/Scroller'
 import { fitMaths } from '@/components/scientific/useFit'
@@ -6,14 +7,14 @@ import { fitMaths } from '@/components/scientific/useFit'
 /** jsdom has no layout, so the few sizes that matter are worked out here from what the code under test sets. */
 const size = (el: Element, of: Record<string, () => number>) => { for (const [k, get] of Object.entries(of)) Object.defineProperty(el, k, { configurable: true, get }) }
 
-/** A display `room` high, whose equation and answer have these natural sizes; taking height from the keys adds up to `extra`. */
-function display({ room, extra, eq, ans, width = 300, box = 460 }: { room: number; extra: number; eq: [number, number]; ans: [number, number]; width?: number; box?: number }) {
+/** A display `room` high, whose equation and answer have these natural sizes. `box` is what was written on the box the keys share. */
+function display({ room, eq, ans, width = 300, box = 460 }: { room: number; eq: [number, number]; ans: [number, number]; width?: number; box?: number }) {
   document.body.innerHTML = '<div class="calc-box"><section><div class="screen-body"><div><div class="scroll-inner"><b></b></div></div><div><div class="scroll-inner"><b></b></div></div></div></section></div>'
   const get = (s: string) => document.querySelector<HTMLElement>(s)!
   const [calc, card, body] = [get('.calc-box'), get('section'), get('.screen-body')]
   const inline = () => body.hasAttribute('data-inline')
   const k = () => Number(body.style.getPropertyValue('--fit')) || 1
-  const high = () => room + Math.min(extra, Math.max(0, parseFloat(calc.style.getPropertyValue('--need') || '0') - room))
+  const high = () => room
   size(calc, { clientHeight: () => box }); size(body, { clientHeight: high }); size(card, { scrollHeight: high, offsetHeight: high, clientHeight: high })
   const parts = [...document.querySelectorAll<HTMLElement>('.scroll-inner')]
   parts.forEach((p, i) => {
@@ -25,23 +26,40 @@ function display({ room, extra, eq, ans, width = 300, box = 460 }: { room: numbe
     p.firstElementChild!.getBoundingClientRect = () => ({ top: 0, bottom: h * k(), height: h * k() }) as DOMRect
   })
   fitMaths(card)
-  return { inline: inline(), size: k(), need: calc.style.getPropertyValue('--need'), cut: parts.map((p) => p.parentElement!.dataset.cut) }
+  return { inline: inline(), size: k(), box: calc.getAttribute('style') ?? '', cut: parts.map((p) => p.parentElement!.dataset.cut) }
 }
 
 describe('fitting the maths', () => {
   it('leaves an ordinary line and the keys alone', () => {
-    expect(display({ room: 68, extra: 24, eq: [120, 28], ans: [60, 26] })).toEqual({ inline: false, size: 1, need: '', cut: ['', ''] })
+    expect(display({ room: 68, eq: [120, 28], ans: [60, 26] })).toEqual({ inline: false, size: 1, box: '', cut: ['', ''] })
   })
   it('puts a matrix and its answer side by side on a small phone, without touching the keys', () => {
-    expect(display({ room: 68, extra: 24, eq: [70, 65], ans: [90, 60] })).toEqual({ inline: true, size: 1, need: '', cut: ['', ''] })
+    expect(display({ room: 68, eq: [70, 65], ans: [90, 60] })).toEqual({ inline: true, size: 1, box: '', cut: ['', ''] })
   })
-  it('takes height from the keys where they have some to give, before shrinking large text', () => {
-    expect(display({ room: 160, extra: 80, eq: [250, 130], ans: [200, 90], box: 700 })).toEqual({ inline: false, size: 1, need: '220px', cut: ['', ''] })
+  it('never takes height from the keys, which would slip from under a finger tapping again', () => {
+    expect(display({ room: 160, eq: [250, 130], ans: [200, 90], box: 700 })).toEqual({ inline: false, size: 0.75, box: '', cut: ['b', 'b'] })
+    expect(display({ room: 160, eq: [150, 130], ans: [120, 90], box: 700 })).toEqual({ inline: true, size: 1, box: '', cut: ['', ''] })
+    expect(display({ room: 160, eq: [250, 100], ans: [200, 90], box: 700 })).toEqual({ inline: false, size: 0.82, box: '', cut: ['', ''] })
   })
   it('says so when even the smallest size is cut', () => {
-    const r = display({ room: 68, extra: 24, eq: [280, 120], ans: [200, 110] })
+    const r = display({ room: 68, eq: [280, 120], ans: [200, 110] })
     expect(r.size).toBe(0.75)
     expect(r.cut).toEqual(['b', 'b'])
+  })
+})
+
+describe('the height of the keys and the display above them', () => {
+  // The fitted values --maths and --fit are written while typing, so nothing that places a key may read them.
+  const css = readFileSync('src/index.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const rules = [...css.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, sel, body]) => ({ sel: sel.trim(), body }))
+  it('comes from the screen and the settings only', () => {
+    const placing = rules.filter(({ sel }) => /\.(?:pad(?:-quick|-side|-scroll)?|calc-stack|screen-wrap)(?![\w-])/.test(sel))
+    expect(placing.length).toBeGreaterThan(8)
+    const used = new Set(placing.flatMap(({ body }) => [...body.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1])))
+    expect([...used].filter((v) => !['--gap', '--g', '--rows', '--room', '--key', '--key-h', '--math'].includes(v))).toEqual([])
+  })
+  it('is set for a display standing on the keys, not just at least that much', () => {
+    expect(rules.find(({ sel }) => sel === '.calc-stack > .screen')?.body).toMatch(/(?:^|[ ;])height:/)
   })
 })
 
