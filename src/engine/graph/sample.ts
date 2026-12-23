@@ -69,11 +69,14 @@ export interface Frame { x0: number; x1: number; y0: number; y1: number; ux: num
 /**
  * Parametric or polar path over [a, b]. Steps that are long on screen are halved until they
  * are short, so curves stay smooth at any zoom; a step that never gets short is a break.
+ * `budget` limits the extra points: a spiral seen from afar would need millions for a solid blot.
+ * Once it is spent the path ends if `finish` is false, and goes on in unrefined steps otherwise.
  */
-export function samplePath(at: (t: number) => [number, number], a: number, b: number, count: number, v: Frame, gap = 5): Polyline[] {
+export function samplePath(at: (t: number) => [number, number], a: number, b: number, count: number, v: Frame, gap = 5, budget = 60_000, finish = true): Polyline[] {
   const out: Polyline[] = []
   let line: Polyline = []
   const flush = () => { if (line.length > 2) out.push(line); line = [] }
+  let left = budget
   type P = [number, number]
   const ok = (p: P) => Number.isFinite(p[0]) && Number.isFinite(p[1])
   const [mx, my] = [(v.x1 - v.x0) / 2, (v.y1 - v.y0) / 2]
@@ -81,9 +84,14 @@ export function samplePath(at: (t: number) => [number, number], a: number, b: nu
   const away = (p: P, q: P) =>
     (p[0] < v.x0 - mx && q[0] < v.x0 - mx) || (p[0] > v.x1 + mx && q[0] > v.x1 + mx) || (p[1] < v.y0 - my && q[1] < v.y0 - my) || (p[1] > v.y1 + my && q[1] > v.y1 + my)
   const step = (t0: number, p: P, t1: number, q: P, depth: number): void => {
-    if (Math.hypot((q[0] - p[0]) / v.ux, (q[1] - p[1]) / v.uy) <= gap || away(p, q)) { line.push(...q); return }
+    if (left <= 0 && !finish) return
+    const far = (r: P) => Math.hypot((r[0] - p[0]) / v.ux, (r[1] - p[1]) / v.uy) > gap
+    // A long step can span whole turns and end where it began, so look inside before trusting it.
+    const turned = () => { if (finish || depth < 36) return false; left--; const m = at(t0 + (t1 - t0) * 0.382); return ok(m) && far(m) }
+    if ((!far(q) && !turned()) || away(p, q)) { line.push(...q); return }
     const t = (t0 + t1) / 2
     if (!depth || t === t0 || t === t1) { flush(); line.push(...q); return }
+    if (left-- <= 0) { line.push(...q); return }
     const m = at(t)
     if (ok(m)) { step(t0, p, t, m, depth - 1); step(t, m, t1, q, depth - 1) } else { flush(); line.push(...q) }
   }
@@ -93,7 +101,7 @@ export function samplePath(at: (t: number) => [number, number], a: number, b: nu
   }
   let [t0, p] = [a, at(a)]
   if (ok(p)) line.push(...p)
-  for (let i = 1; i <= count; i++) {
+  for (let i = 1; i <= count && (finish || left > 0); i++) {
     const t1 = a + ((b - a) * i) / count
     const q = at(t1)
     if (ok(p) && ok(q)) step(t0, p, t1, q, 40)

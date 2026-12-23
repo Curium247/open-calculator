@@ -7,6 +7,7 @@ export interface Painter {
   font: string
   textAlign: CanvasTextAlign
   textBaseline: CanvasTextBaseline
+  direction: CanvasDirection
   lineJoin: CanvasLineJoin
   lineCap: CanvasLineCap
   beginPath(): void
@@ -35,6 +36,7 @@ export class SvgPainter implements Painter {
   font = '12px sans-serif'
   textAlign: CanvasTextAlign = 'left'
   textBaseline: CanvasTextBaseline = 'alphabetic'
+  direction: CanvasDirection = 'ltr'
   lineJoin: CanvasLineJoin = 'round'
   lineCap: CanvasLineCap = 'round'
   private d: string[] = []
@@ -62,7 +64,7 @@ export class SvgPainter implements Painter {
     const anchor = { left: 'start', start: 'start', right: 'end', end: 'end', center: 'middle' }[this.textAlign]
     // Baselines are resolved here because SVG viewers disagree on dominant-baseline.
     const dy = { top: 0.78, hanging: 0.78, middle: 0.34, alphabetic: 0, ideographic: -0.1, bottom: -0.2 }[this.textBaseline] * size
-    this.out.push(`<text x="${n(x)}" y="${n(y + dy)}" font-size="${size}" font-family="IBM Plex Mono, monospace" text-anchor="${anchor}" ${paint}>${esc(s)}</text>`)
+    this.out.push(`<text x="${n(x)}" y="${n(y + dy)}" font-size="${size}" font-family="IBM Plex Mono, monospace" text-anchor="${anchor}" direction="${this.direction}" ${paint}>${esc(s)}</text>`)
   }
   fillText(s: string, x: number, y: number) { this.text(s, x, y, `fill="${esc(String(this.fillStyle))}"`) }
   strokeText(s: string, x: number, y: number) { this.text(s, x, y, `fill="none" stroke="${esc(String(this.strokeStyle))}" stroke-width="${n(this.lineWidth)}" stroke-linejoin="round"`) }

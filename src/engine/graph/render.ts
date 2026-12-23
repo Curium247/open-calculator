@@ -46,6 +46,8 @@ export function trace(c: Curve, v: Viewport, angle: AngleMode, fast = false): Sh
   const turn = angle === 'DEG' ? 360 : angle === 'GRAD' ? 400 : 2 * Math.PI
   const frame = { x0, x1, y0, y1, ux: v.ux, uy: v.uy }
   const gap = fast ? 10 : 5
+  // Half the points at twice the distance: a path that runs out ends in about the same place either way.
+  const budget = fast ? 20_000 : 40_000
   switch (c.kind) {
     case 'function': {
       const onX = c.axis === 'x'
@@ -57,7 +59,7 @@ export function trace(c: Curve, v: Viewport, angle: AngleMode, fast = false): Sh
     case 'polar': {
       const turns = polarTurns(c.f, turn)
       const k = (2 * Math.PI) / turn
-      out.lines = samplePath((t) => { const r = c.f(t); return [r * Math.cos(t * k), r * Math.sin(t * k)] }, 0, turn * turns, (fast ? 480 : 960) * turns, frame, gap)
+      out.lines = samplePath((t) => { const r = c.f(t); return [r * Math.cos(t * k), r * Math.sin(t * k)] }, 0, turn * turns, (fast ? 480 : 960) * turns, frame, gap, budget)
       break
     }
     case 'parametric': {
@@ -74,9 +76,9 @@ export function trace(c: Curve, v: Viewport, angle: AngleMode, fast = false): Sh
         return s * t
       }
       const [a, b] = [end(-1), end(1)]
-      out.lines = samplePath(at, -reach, reach, fast ? 1600 : 4800, frame, gap)
-      if (b > reach) out.lines.push(...samplePath(at, reach, b, 1200, frame, gap))
-      if (a < -reach) out.lines.push(...samplePath(at, a, -reach, 1200, frame, gap))
+      out.lines = samplePath(at, -reach, reach, fast ? 1600 : 4800, frame, gap, budget)
+      if (b > reach) out.lines.push(...samplePath(at, reach, b, 1200, frame, gap, budget, false))
+      if (a < -reach) out.lines.push(...samplePath(at, -reach, a, 1200, frame, gap, budget, false))
       break
     }
     case 'points': out.points = c.points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)); break
@@ -231,6 +233,8 @@ function axes(g: Painter, v: Viewport, color: string): void {
 }
 
 function halo(g: Painter, text: string, x: number, y: number, color: string, paper: string): void {
+  // A canvas takes its direction from the page; in Hebrew that would put the minus after the number.
+  g.direction = 'ltr'
   g.strokeStyle = paper
   g.lineWidth = 4
   g.globalAlpha = 0.9
@@ -267,16 +271,18 @@ const straight = (g: Painter, v: Viewport, m: number, b: number, x0: number, x1:
   // A steep line is cut at the top and bottom too, since a canvas garbles huge coordinates.
   const { y0, y1 } = bounds(v)
   const h = y1 - y0
+  const beyond = (y: number) => (y < y0 - h ? -1 : y > y1 + h ? 1 : 0)
   const end = (x: number): [number, number] => {
     const y = m * x + b
-    const lim = Math.min(Math.max(y, y0 - h), y1 + h)
-    return toScreen(v, lim === y ? x : (lim - b) / m, lim)
+    const side = beyond(y)
+    const lim = side < 0 ? y0 - h : y1 + h
+    return side ? toScreen(v, (lim - b) / m, lim) : toScreen(v, x, y)
   }
-  const [p, q] = [end(x0), end(x1)]
-  // Entirely above or below: both ends were cut at the same height.
-  if (p[1] === q[1] && m !== 0) return
-  g.moveTo(...p)
-  g.lineTo(...q)
+  // Entirely above or below. Equal heights alone say nothing: a level tangent has them too.
+  const side = beyond(m * x0 + b)
+  if (side && side === beyond(m * x1 + b)) return
+  g.moveTo(...end(x0))
+  g.lineTo(...end(x1))
 }
 
 function stroke(g: Painter, l: Layer, s: Shape, v: Viewport): void {

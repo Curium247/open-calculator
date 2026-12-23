@@ -33,6 +33,12 @@ describe('key points', () => {
     expect(found('|x^2-4|', ['inflection'])).toEqual([])
     expect(found('e^(1/x)', ['root', 'max'])).toEqual([])
   })
+  it('takes a root at a join only if the curve reaches it', () => {
+    for (const h of [1, -1]) near(found(`piecewise(x<${h}, x^2-1, x+7)`, ['root'], -10.03, 5.07), h === 1 ? [-1] : [])
+    near(found('piecewise(x<=1, x^2-1, x+7)', ['root']), [-1, 1])
+    near(found('piecewise(x<=1/3, 3x-1, 5)', ['root']), [1 / 3])
+    near(found('cbrt(x)', ['root']), [0])
+  })
   it('finds roots at the edge of the domain', () => {
     near(found('sqrt(x-1)', ['root']), [1])
     near(found('sqrt(4-x^2)', ['root']), [-2, 2])
@@ -84,6 +90,24 @@ describe('drawing', () => {
     const branch = lines.find((l) => l[0] > -1.6 && l[0] < 1.5)!
     expect(branch[1]).toBeLessThan(-150)
     expect(branch.at(-1)).toBeGreaterThan(150)
+  })
+  it('bounds the work on a spiral however far the view is zoomed out', () => {
+    let calls = 0
+    const c = plot('(t*cos(t), t*sin(t))').curve as Extract<Curve, { kind: 'parametric' }>
+    const spiral: Curve = { ...c, x: (t) => { calls++; return c.x(t) } }
+    // Enough of it to fill the view while its turns can still be told apart.
+    const { lines } = trace(spiral, { ...VIEW, ux: 0.5, uy: 0.5 }, 'RAD')
+    expect(Math.max(...lines.map((l) => l.reduce((m, v) => Math.max(m, v), 0)))).toBeGreaterThan(200)
+    for (const u of [10, 100, 1000, 1e4, 1e8]) {
+      calls = 0
+      trace(spiral, { ...VIEW, ux: u, uy: u }, 'RAD')
+      expect(calls).toBeLessThan(140_000)
+    }
+  })
+  it('bounds the work on a path that winds very fast', () => {
+    let calls = 0
+    trace({ kind: 'parametric', x: (t) => { calls++; return 100 * Math.cos(1e5 * t) }, y: (t) => 100 * Math.sin(1.1e5 * t) } as Curve, { ...VIEW, ux: 0.25, uy: 0.25 }, 'RAD')
+    expect(calls).toBeLessThan(140_000)
   })
   it('labels neighbouring ticks apart far from the origin', () => {
     const { major, label } = decimalTicks(0.025)
