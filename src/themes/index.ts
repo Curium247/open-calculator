@@ -29,11 +29,11 @@ const mix = (a: string, b: string, t: number): string => {
   return `#${((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, '0')}`
 }
 
-/** Nudges a user-picked accent toward black or white until it is legible as text on the surface. */
+/** Nudges a user-picked accent toward black or white until it is legible as text on the surface and on its own soft tint (see useAppearance). */
 export function legibleAccent(hex: string, surface: string, dark: boolean): string {
   for (let t = 0; t <= 1; t += 0.05) {
     const c = mix(hex, dark ? '#ffffff' : '#000000', t)
-    if (contrast(c, surface) >= 4.5) return c
+    if (contrast(c, surface) >= 4.5 && contrast(c, mix(surface, c, 0.16)) >= 4.5) return c
   }
   return dark ? '#ffffff' : '#000000'
 }

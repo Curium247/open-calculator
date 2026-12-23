@@ -45,7 +45,7 @@ export function SettingsDrawer() {
               >
                 <Tex className="text-sm text-accent">{'y=x^2-4'}</Tex>
                 <span className="text-xs font-medium">{t.settings.themes[th.id]}</span>
-                {s.theme === th.id && <span className="absolute end-2 top-2 grid size-5 place-items-center rounded-full bg-accent text-on-accent"><Check size={13} strokeWidth={3} aria-hidden /></span>}
+                {s.theme === th.id && <span className="absolute right-2 top-2 grid size-5 place-items-center rounded-full bg-accent text-on-accent"><Check size={13} strokeWidth={3} aria-hidden /></span>}
               </button>
             ))}
           </div>

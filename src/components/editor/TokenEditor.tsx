@@ -25,7 +25,7 @@ interface Props {
 }
 
 const FAMILIES = [
-  [...TRIG], [...INV_TRIG].slice(0, 3), ['sinh', 'cosh', 'tanh'], ['ln', 'log', 'exp'], ['floor', 'ceil', 'round'], ['min', 'max', 'mean'], ['gcd', 'lcm'],
+  [...TRIG], [...INV_TRIG], ['sinh', 'cosh', 'tanh'], ['arsinh', 'arcosh', 'artanh'], ['det', 'inv', 'transpose'], ['re', 'im', 'arg', 'conj'], ['ln', 'log', 'exp'], ['floor', 'ceil', 'round'], ['min', 'max', 'mean'], ['gcd', 'lcm'],
 ]
 const PLAIN_NUMBER = /^-?(?:\d+\.?\d*|\.\d+)$/
 
@@ -57,8 +57,11 @@ export function TokenEditor({ token, src, node, axes, anchor, onChange, onClose 
       const safe = insets()
       const floor = window.innerHeight - safe.bottom
       const above = f.bottom + h + 14 > floor && f.top - h - 14 > safe.top
-      const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8)
-      const top = above ? f.top - h - 6 : Math.min(f.bottom + 6, floor - h - 8)
+      const fits = above || f.bottom + h + 14 <= floor
+      // No room above or below, as on a phone held sideways: stand beside the line instead of on top of it.
+      const beside = fits ? null : [f.right + 6, f.left - w - 6].find((x) => x >= 8 && x + w + 8 <= window.innerWidth) ?? null
+      const left = beside ?? Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8)
+      const top = above ? f.top - h - 6 : Math.max(safe.top + 4, Math.min(beside === null ? f.bottom + 6 : f.top, floor - h - 8))
       setPos((p) => (p && p.left === left && p.top === top ? p : { left, top }))
     }
     place()
@@ -226,6 +229,8 @@ function VariableBody({ src, span, node, axes, onClose }: BodyProps & { node: No
   if (isConstant(name) || name === 'i') {
     return <p className="text-sm">{fmt(t.editor.constant, { name })}{isConstant(name) && <span dir="ltr" className="mt-1 block font-mono text-ink-2">{formatNumber(name === '∞' ? Infinity : name === 'π' ? Math.PI : name === 'e' ? Math.E : (1 + Math.sqrt(5)) / 2)}</span>}</p>
   }
+  // Ans always follows the line above; a variable of that name would hide it.
+  if (name === 'Ans') return <p className="text-sm">{t.keys.ans}</p>
   if (axes.has(name) && !def) return <p className="max-w-56 text-sm">{fmt(t.editor.independent, { name })}</p>
 
   const live = env.vars[name]
