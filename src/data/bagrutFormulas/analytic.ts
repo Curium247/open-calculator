@@ -15,7 +15,8 @@ export const analytic: Formula[] = [
   {
     id: 'slope-angle', category: 'analytic', levels: ['4', '5'],
     title: b('Slope and angle of inclination', 'שיפוע וזווית הישר'), desc: b('α is measured from the positive x-axis.', 'α נמדדת מהכיוון החיובי של ציר ה־x.'),
-    equation: 'm = tan(α)', vars: [fv('m', 'slope', 'שיפוע'), fv('α', 'angle with the x-axis', 'הזווית עם ציר x', '45', { angle: true })],
+    equation: 'm = tan(α)', vars: [fv('m', 'slope', 'שיפוע'), fv('α', 'angle with the x-axis', 'הזווית עם ציר x', '45', { angle: true, flat: true })],
+    possible: (v, half) => v.α < half * (1 - 1e-12),
   },
   {
     id: 'point-slope', category: 'analytic', levels: ['3', '4', '5'],
@@ -65,7 +66,7 @@ export const analytic: Formula[] = [
     id: 'circle', category: 'analytic', levels: ['4', '5'],
     title: b('Equation of a circle', 'משוואת המעגל'), desc: b('Centre (a, b) and radius R.', 'מרכז (a, b) ורדיוס R.'),
     equation: '(x - a)^2 + (y - b)^2 = R^2', insert: '(x - {a})^2 + (y - {b})^2 = {R}^2',
-    vars: [fv('x', 'x on the circle', 'שיעור x על המעגל', '5'), fv('a', 'centre x', 'שיעור x של המרכז', '2'), fv('y', 'y on the circle', 'שיעור y על המעגל', '7'), fv('b', 'centre y', 'שיעור y של המרכז', '3'), fv('R', 'radius', 'רדיוס', '5', { min: 0 })],
+    vars: [fv('x', 'x on the circle', 'שיעור x על המעגל', '5'), fv('a', 'centre x', 'שיעור x של המרכז', '2'), fv('y', 'y on the circle', 'שיעור y על המעגל', '7'), fv('b', 'centre y', 'שיעור y של המרכז', '3'), fv('R', 'radius', 'רדיוס', '5', { min: 0, open: true })],
     graph: { exprs: ['(x - a)^2 + (y - b)^2 = R^2'], sliders: { a: [1, -8, 8, 0.1], b: [1, -8, 8, 0.1], R: [3, 0.1, 8, 0.1] } }, tags: ['מעגל'],
   },
   {
@@ -79,7 +80,7 @@ export const analytic: Formula[] = [
     id: 'ellipse', category: 'analytic', levels: ['5', 'ext'],
     title: b('Ellipse', 'אליפסה'), desc: b('Semi-axes a and b; foci at (±c, 0) with c² = a² − b² when a > b.', 'חצאי צירים a ו־b; מוקדים (±c, 0) כאשר c² = a² − b² ו־a > b.'),
     equation: 'x^2/a^2 + y^2/b^2 = 1', insert: 'x^2/{a}^2 + y^2/{b}^2 = 1',
-    vars: [fv('x', 'x on the ellipse', 'שיעור x על האליפסה', '3'), fv('a', 'semi-axis along x', 'חצי הציר בכיוון x', '5', { min: 0 }), fv('y', 'y on the ellipse', 'שיעור y על האליפסה', '3.2'), fv('b', 'semi-axis along y', 'חצי הציר בכיוון y', '4', { min: 0 })],
+    vars: [fv('x', 'x on the ellipse', 'שיעור x על האליפסה', '3'), fv('a', 'semi-axis along x', 'חצי הציר בכיוון x', '5', { min: 0, open: true }), fv('y', 'y on the ellipse', 'שיעור y על האליפסה', '3.2'), fv('b', 'semi-axis along y', 'חצי הציר בכיוון y', '4', { min: 0, open: true })],
     graph: { exprs: ['x^2/a^2 + y^2/b^2 = 1'], sliders: { a: [5, 0.5, 8, 0.1], b: [3, 0.5, 8, 0.1] } }, tags: ['conic', 'מקום גאומטרי'],
   },
   {
@@ -93,7 +94,7 @@ export const analytic: Formula[] = [
     id: 'hyperbola', category: 'analytic', levels: ['ext'],
     title: b('Hyperbola', 'היפרבולה'), desc: b('Asymptotes y = ±(b/a)x.', 'אסימפטוטות y = ±(b/a)x.'),
     equation: 'x^2/a^2 - y^2/b^2 = 1', insert: 'x^2/{a}^2 - y^2/{b}^2 = 1',
-    vars: [fv('x', 'x on the hyperbola', 'שיעור x על ההיפרבולה', '5'), fv('a', 'semi-axis', 'חצי הציר הממשי', '3', { min: 0 }), fv('y', 'y on the hyperbola', 'שיעור y על ההיפרבולה', '4'), fv('b', 'conjugate semi-axis', 'חצי הציר המדומה', '3', { min: 0 })],
+    vars: [fv('x', 'x on the hyperbola', 'שיעור x על ההיפרבולה', '5'), fv('a', 'semi-axis', 'חצי הציר הממשי', '3', { min: 0, open: true }), fv('y', 'y on the hyperbola', 'שיעור y על ההיפרבולה', '4'), fv('b', 'conjugate semi-axis', 'חצי הציר המדומה', '3', { min: 0, open: true })],
     graph: { exprs: ['x^2/a^2 - y^2/b^2 = 1', 'y = b*x/a', 'y = -b*x/a'], sliders: { a: [2, 0.5, 6, 0.1], b: [1.5, 0.5, 6, 0.1] } }, tags: ['conic'],
   },
 ]

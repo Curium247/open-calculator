@@ -1,6 +1,6 @@
 import { b, fv, type Formula } from './types'
 
-const side = (n: string, en: string, he: string, sample?: string) => fv(n, en, he, sample, { min: 0 })
+const side = (n: string, en: string, he: string, sample?: string) => fv(n, en, he, sample, { min: 0, open: true })
 const TRI = 'triangle'
 
 export const trig: Formula[] = [
@@ -22,7 +22,7 @@ export const trig: Formula[] = [
   {
     id: 'law-of-sines', category: 'trig', levels: ['4', '5'], tags: [TRI, 'משולש'],
     title: b('Law of Sines', 'משפט הסינוסים'), desc: b('In any triangle, each side is proportional to the sine of the angle facing it. Two angles may fit.', 'בכל משולש כל צלע פרופורציונית לסינוס הזווית שמולה. ייתכנו שתי זוויות מתאימות.'),
-    equation: 'a/sin(α) = b/sin(β)', vars: [side('a', 'side facing α', 'הצלע שמול α', '5'), fv('α', 'angle facing a', 'הזווית שמול a', '30', { angle: true }), side('b', 'side facing β', 'הצלע שמול β', '10'), fv('β', 'angle facing b', 'הזווית שמול b', '90', { angle: true })],
+    equation: 'a/sin(α) = b/sin(β)', possible: (v, half) => v.α + v.β < half * (1 - 1e-9), vars: [side('a', 'side facing α', 'הצלע שמול α', '5'), fv('α', 'angle facing a', 'הזווית שמול a', '30', { angle: true }), side('b', 'side facing β', 'הצלע שמול β', '10'), fv('β', 'angle facing b', 'הזווית שמול b', '90', { angle: true })],
   },
   {
     id: 'circumradius', category: 'trig', levels: ['4', '5'], tags: [TRI],
@@ -75,7 +75,7 @@ export const trig: Formula[] = [
   },
   {
     id: 'unit-circle', category: 'trig', levels: ['4', '5'], tags: ['מעגל היחידה'],
-    title: b('Unit circle', 'מעגל היחידה'), desc: b('The point at angle t is (cos t, sin t). Press play on t to watch it travel.', 'הנקודה בזווית t היא (cos t, sin t). הפעילו את t כדי לראות אותה נעה.'),
+    title: b('Unit circle', 'מעגל היחידה'), desc: b('The point at angle t is (cos t, sin t). On the graph the angle is called k: press play on k to watch it travel.', 'הנקודה בזווית t היא (cos t, sin t). בגרף הזווית נקראת k: הפעילו את k כדי לראות את הנקודה נעה.'),
     latex: 'x=\\cos t,\\quad y=\\sin t,\\quad x^{2}+y^{2}=1', insert: '(cos({t}))^2 + (sin({t}))^2', vars: [fv('t', 'angle', 'זווית')],
     graph: { exprs: ['x^2 + y^2 = 1', '(cos(k), sin(k))', 'y = tan(k)*x'], sliders: { k: [1, 0, 6.28, 0.02] }, angle: 'RAD', view: [-2.4, 2.4] },
   },

@@ -33,8 +33,8 @@ export const calculus: Formula[] = [
   },
   {
     id: 'inflection', category: 'calculus', levels: ['4', '5'], tags: ['פיתול', 'קעירות'],
-    title: b('Inflection points', 'נקודות פיתול'), desc: b("Concavity flips: f'' changes sign at x₀.", "הקעירות מתהפכת: f'' מחליפה סימן ב־x₀."),
-    latex: "f''(x_0)=0\\;\\text{and}\\;f''\\;\\text{changes sign}", insert: 'deriv(3x^2 - 6x, x, {a})', vars: [x0], graph: { exprs: ['y = x^3 - 3x^2', 'y = 6x - 6'], view: [-4, 6] },
+    title: b('Inflection points', 'נקודות פיתול'), desc: b("f''(x₀) = 0 is not enough: f'' must also change sign at x₀, so that the concavity flips.", "לא די ש־f''(x₀) = 0: צריך גם ש־f'' תחליף סימן ב־x₀, כלומר שהקעירות תתהפך."),
+    latex: "f''(x_0)=0", insert: 'deriv(3x^2 - 6x, x, {a})', vars: [x0], graph: { exprs: ['y = x^3 - 3x^2', 'y = 6x - 6'], view: [-4, 6] },
   },
   {
     id: 'power-integral', category: 'calculus', levels: ['3', '4', '5'], tags: ['integral', 'אינטגרל'],
