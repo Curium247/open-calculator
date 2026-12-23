@@ -344,12 +344,11 @@ function numericSearch(left: Node, right: Node, x: string, name: string, steps: 
 
   let calculus = false
   for (const side of [left, right]) walk(side, (n) => { if (n.type === 'call' && CALCULUS.has(n.fn) && freeVars(n).has(x)) calculus = true })
-  const before = work
-  if (calculus) even(-97.3, 98.1, 40).forEach((t) => { f(t); g(t) })
-  const cost = (work - before) / 41
+  const measure = () => { const before = work; if (calculus) even(-97.3, 98.1, 40).forEach((t) => { f(t); g(t) }); return (work - before) / 41 }
+  let cost = measure()
   // Too dear to look everywhere: one window, with as many points as there is time for.
   const dear = cost > 50
-  if (dear) [f, g] = [at(left, 1e-11), at(right, 1e-11)]
+  if (dear) { [f, g] = [at(left, 1e-11), at(right, 1e-11)]; cost = measure() }
   const points = Math.max(200, Math.min(8000, Math.round(SEARCH_BUDGET / cost / 200) * 100))
 
   // A root can hide right beside a pole or at the edge of the domain, so look closely there too.

@@ -190,8 +190,10 @@ export function solveFormula(equation: string, unknown: string, given: Record<st
     // When whatever is tried fits, listing a few values would suggest that the others do not.
     // Far ones too: P(X = k) is 0 to the computer for many small k, but not for all.
     const tries = domain.integer ? [0, 1, 2, 3, 4, 5, 6, 10, 30, 100, 200, 300, 500, 1000].map((i) => Math.ceil(low) + i) : Array.from({ length: 12 }, (_, i) => low + ((high - low) * (i + 0.37)) / 12)
-    const seen = tries.filter((t) => t <= high).map(both).filter((y) => y.every(Number.isFinite))
-    if (seen.length > 3 && seen.every(([l, r]) => Math.abs(l - r) <= 1e-9 * Math.max(Math.abs(l), Math.abs(r)))) {
+    // Beside sides of 5·10¹⁵ a few hundred is nothing: try numbers of that size as well.
+    if (!domain.integer && top === null) tries.push(...[0.37, 1.7, 3.1].map((k) => k * Math.max(...Object.values(inner.vars).map((x) => Math.abs(x as number)))))
+    const seen = tries.filter((t) => t <= (top ?? domain.max ?? Infinity)).map(both).filter((y) => y.every(Number.isFinite))
+    if (seen.length > 3 && seen.every(([l, r]) => Math.abs(l - r) <= 1e-13 * Math.max(Math.abs(l), Math.abs(r)))) {
       steps.push({ key: 'substitute', latex: toLatex(substituted) }, { key: 'identity' })
       return { solutions: [], steps }
     }

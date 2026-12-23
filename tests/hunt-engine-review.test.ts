@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { evaluateLine } from '@/engine/calc'
 import { emptyEnv, type Env } from '@/engine/evaluate'
 import { solveFormula } from '@/engine/formulaSolver'
+import { mod } from '@/engine/numeric'
 import { deg, rad } from './helpers'
 
 const complex = emptyEnv({ angle: 'RAD', complex: true })
@@ -45,12 +46,14 @@ describe('equations with sums, integrals and limits', () => {
     ['sum((x-k)^2,k,1,3)=2', [2]], ['sum(1/(x+k),k,1,3)=1', [-2.6751308706, -1.5391888728, 1.2143197434]], ['sum(sqrt(x+k),k,1,3)=5', [0.8386011667]],
     ['int((t-x)^2,t,0,1)=1', [-0.4574271078, 1.4574271078]], ['int(sqrt(t+x),t,0,1)=2', [3.5052151417]], ['lim((t^2-x^2)/(t-x),t,x)=6', [3]],
     ['0=(4x-1/2)^2*int(t,t,0,x)', [0, 0.125]],
+    ['1.5=|x-1.5|*int(t,t,0,x)+2|x/2|', [-0.7885266011, Math.SQRT2, 1.5]], ['0=int(t,t,0,x)/sin(x)^2-1/2', []],
   ])('%s: the bound letter is not an unknown', (src, want) => solves(src, want), 15_000)
 })
 
 describe('roots', () => {
   it.each<[string, number[]]>([
     ['x^4*e^x=0', [0]], ['x^5*e^x=0', [0]], ['x^4*cos(x)=0', [-1.5 * PI, -PI / 2, 0, PI / 2, 1.5 * PI]], ['x^4*sin(x)=0', [-PI, 0, PI]],
+    ['7+tan(x)=tan(x)-cbrt(2x-6/5)', [-170.9]],
     ['x^4*ln(x+2)=0', [-1, 0]], ['x^6*(e^x-3)=0', [0, Math.log(3)]],
   ])('%s keeps the root 0', (src, want) => solves(src, want))
   it.each<[string, number[]]>([
@@ -59,13 +62,23 @@ describe('roots', () => {
   ])('%s gives numbers, not an interval', (src, want) => solves(src, want))
   it('sin(x)/x = 0 in degrees leaves 0 out', () => solves('sin(x)/x=0', [-360, -180, 180, 360], deg))
   it.each([
-    'e^(-x)+cos(x)^2=0', 'e^(-x)+sin(x)^2=0', '2^(-x)+sin(x)^2=0', '(1+1/x)^x=e', 'sqrt(x^2+1)-x=0', 'tanh(x)=1', 'e^x+1=1',
+    'e^(-x)+cos(x)^2=0', 'e^(-x)+sin(x)^2=0', '2^(-x)+sin(x)^2=0', '(1+1/x)^x=e', 'sqrt(x^2+1)-x=0', 'x*cos(x)^2+2^x/2^(3x)=0', 'e^(-x)*e^(x/2)=0', 'tanh(x)=1', 'e^x+1=1',
     // Heads for 0 exactly where tan does not exist, and where √ ends and floor jumps.
     'e^x/tan(x)=0', 'cos(x-2/3)*sqrt(1-x)=4floor(x)',
   ])('%s has no root', (src) => solves(src, []))
-  it('finds roots right beside the poles of 1/log and 1/tan', () => {
+  it.each(['2^(x-1.5)/sin(x-1.5)=0', 'e^x/cos(x)=0', 'e^(-x)/sin(x)=0', 'e^(-x^2)/sin(x)=0'])('%s: fading to 0 between poles is no solution', (src) => solves(src, [], deg))
+  it('x^4*floor(x) = 0 holds from 0 up to 1', () => expect(region('x^4*floor(x)=0')).toBe('0\\le x<1'))
+  it('a true stretch between poles stays', () => expect(region('floor(x)/cos(x)^2=0', deg)).toMatch(/^0\\le x<1/))
+  it('finds roots right beside a pole', () => {
+    solves('cbrt(x)/int(t^2+x,t,0,2)=sum((x-k)^2,k,1,3)', [-1.3488322907])
+    solves('3+e^(x/2)/int(t^2+x,t,0,2)=sum(k*x,k,1,4)*|x-1|', [-1.3407714636, 1.2656528071, 25.4274460007])
     solves('8=x^5/cbrt(4x-2/3)+log(x+1/2)/ln(3x-sqrt(2))', [0.8098203003, 1.6990882028])
     expect(roots('9sum((x-k)^2,k,1,3)=tan(x/2)/tan(6-x)')).toContainEqual(expect.closeTo(6.0003163634, 8))
+  })
+  it('finds a root between two equal samples, and 0 where x^7 drowns in rounding', () => {
+    solves('2/3=40x-floor(x)', [-1 / 120, 1 / 60])
+    expect(roots('1.5=1.5+(x-1)^4/floor(x)')).toEqual([1])
+    expect(roots('arctan(x)+cos(x-1.5)*x^7=arctan(x)')).toContain(0)
   })
   it('sin(x) = tan(x) ends at 2π exactly', () => expect(roots('sin(x)=tan(x)')).toEqual([0, PI, 2 * PI]))
   it('lists a repeating solution over the usual window', () => {
@@ -113,7 +126,33 @@ describe('integrals', () => {
   it.each(['int(1/x,x,1,∞)', 'int(1/x,x,0,1)', 'int(cos(x)+x,x,0,∞)', 'int(1/x,x,-1,2)'])('%s does not', (src) => expect(codes(src)).toContain('NO_CONVERGE'))
 })
 
+describe('jumps inside an integral', () => {
+  // Jumps placed evenly around the middle of a panel, or beyond its last sample, used to go unnoticed.
+  it.each<[string, number]>([
+    ['int(x-floor(x),x,0,50.3)', 25.045], ['int(floor(x),x,0,50.3)', 1240], ['int(ceil(x),x,0.2,33.3)', 571], ['int(floor(2x),x,0,20.1)', 394],
+    ['int(x mod 1,x,0,37.7)', 18.745], ['int(sin(x)/x+floor(x),x,-4,2π)', 9.8754665582],
+  ])('%s', (src, want) => expect(value(src)).toBeCloseTo(want, 7))
+})
+
+describe('limits', () => {
+  it.each<[string, number]>([
+    ['lim(floor(x)/x,x,∞)', 1], ['lim(|x|/floor(x),x,∞)', 1], ['lim(floor(x)/(3x),x,-∞)', 1 / 3], ['lim(floor(5x)/x,x,∞)', 5],
+    ['lim((2x+3)/floor(x),x,∞)', 2], ['lim((1-cos(x))/x^2+sin(3x),x,0)', 0.5], ['lim(x^2*1/x-x,x,-∞)', 0], ['lim(x^3-x^2*x,x,∞)', 0], ['lim(x^2+x^3/|x|,x,0)', 0], ['lim(x^2-x^3/|x|,x,∞)', 0], ['lim((1-cos(x))/x^2,x,0)', 0.5], ['lim((1+1/x)^x,x,∞)', Math.E], ['lim(sin(x)/x,x,0)', 1],
+  ])('%s', (src, want) => expect(value(src)).toBeCloseTo(want, 8))
+  it.each(['lim(x-floor(x),x,∞)', 'lim(sin(x),x,∞)'])('%s does not exist', (src) => expect(codes(src)).toContain('NO_CONVERGE'))
+})
+
+describe('very large numbers in a formula', () => {
+  it.each(['5*10^15', '5*10^20', '5'])('a triangle with b = c = %s and 60° is equilateral', (k) => {
+    const got = solveFormula('c^2 = a^2 + b^2 - 2a b cos(γ)', 'a', { b: k, c: k, γ: '60' }, { min: 0 }, deg).solutions.map((s) => s.value)
+    expect(Math.max(...got) / value(k)).toBeCloseTo(1, 12)
+  })
+})
+
 describe('small things', () => {
   it.each(['sinh(π*i)', 'tanh(π*i)', 'cosh(π*i/2)'])('%s is 0', (src) => expect(value(src, complex)).toBe(0))
-  it('0.9 mod a huge negative number is not 0', () => expect(value('0.9 mod (-1.2*10^28)')).toBeCloseTo(-1.2e28, -13))
+  it('0.9 mod a huge negative number is not 0', () => {
+    expect(mod(0.9, -1.2e28)).toBe(-1.2e28)
+    expect(mod(0.3, 0.1)).toBe(0)
+  })
 })
