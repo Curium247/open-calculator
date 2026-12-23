@@ -15,7 +15,10 @@ export interface Rounding {
   plain: boolean
   /** Typed with fewer than three decimals and no exponent: 10.2 is a value of its own, 0.324 a rounded probability. */
   short?: boolean
-  /** For 829299924100, which is how 829299924070.5 is shown: half a unit of the tenth digit. */
+  /**
+   * For whole numbers that may be a rounded result. The app shows 829299924070.5 as 829299924071, so half a unit;
+   * with zeros after the tenth digit, 829299924100, half a unit of that one.
+   */
   padded?: number
   /** Exactly what was typed; as an ordinary number 9223372036854775808 keeps only 16 digits. */
   typed?: Fraction
@@ -32,7 +35,7 @@ export function roundingOf(text: string, value: number, known: boolean): Roundin
   const unit = Number(power ?? 0) - back.length - (percent ? 2 : 0)
   const digits = (front + back).replace(/^0+/, '')
   const typed = fromDigits((sign === '-' ? '-' : '') + digits, unit)
-  if (!back && power === undefined) return { half: 0, digits: 0, plain, typed, padded: !percent && /^\d{10}0+$/.test(digits) ? 0.5 * 10 ** (digits.length - 10) : 0 }
+  if (!back && power === undefined) return { half: 0, digits: 0, plain, typed, padded: percent ? 0 : /^\d{10}0+$/.test(digits) ? 0.5 * 10 ** (digits.length - 10) : /^\d{8,12}$/.test(digits) ? 0.5 : 0 }
   return { half: 0.5 * 10 ** unit, digits: digits.length, plain, typed, short: power === undefined && unit > -3 }
 }
 
@@ -97,6 +100,8 @@ export function wholeSolutions(eq: RelNode, name: string, min: number, values: R
         const off = plain ? exactGap(eq, { ...exact, [name]: x, [result]: y }) : null
         return off === null ? Math.abs(value - y) <= b.dust : off === 0
       }
+      // Nothing else is rounded, so the result itself says which whole number it is shown as: 59.51 is 60, never 59.
+      if (padded && halfOf(result) === 0.5 && rounded.length === 1 && Math.abs(value - values[result]) > 0.5 + 1e-15 * Math.abs(value)) return true
       // Whole results are shown in full, and 10.25 is short enough to be typed as it is: 10.2 is another number.
       return padded ? is(Math.round(value)) : !!rounding[result].short && is(Number(value.toPrecision(8)))
     }
