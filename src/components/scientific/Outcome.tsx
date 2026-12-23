@@ -79,8 +79,7 @@ export function Outcome({ line, className = '' }: { line: LineResult; className?
   const a = answer(line, f, t)
   if (!a) return null
   const searched = o.kind === 'equation' && o.result.scope === 'interval' ? o.result.window : undefined
-  // Kept apart from Hebrew around it, where a minus sign would move to the other side of its number.
-  const range = searched && Object.fromEntries(['a', 'b'].map((k, i) => [k, `\u2066${present(searched[i], null, f).plain}\u2069`]))
+  const range = searched && { a: present(searched[0], null, f).plain, b: present(searched[1], null, f).plain }
   if (isWords(line)) return (
     <span className="inline-flex max-w-full flex-wrap items-baseline gap-x-2" dir="auto">
       <p className="text-lg font-medium">{a.plain}</p>
