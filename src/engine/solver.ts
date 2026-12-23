@@ -357,9 +357,10 @@ function calculusSearch(left: Node, right: Node, x: string, name: string, steps:
   }
   let found = findRoots(f, window[0], window[1], samples)
   // Between the edge of a domain and the next sample: ln(x) = 1 + ∫ has its first root near 0.
+  // Any closer than 10⁻⁸ it would be shown as the edge itself, where the equation has no value.
   for (const m of new Set([...edges(left, x, env, turn), ...edges(right, x, env, turn)])) {
     for (const side of [-1, 1]) {
-      const [p, q] = [m + side * 1e-12 * Math.max(1, Math.abs(m)), m + side * gap]
+      const [p, q] = [m + side * 1e-8 * Math.max(1, Math.abs(m)), m + side * gap]
       if (Number.isFinite(f(m)) || Math.min(p, q) < window[0] || Math.max(p, q) > window[1] || !(f(p) * f(q) < 0)) continue
       // Tending to 0 at the edge itself, only rounding gives it a sign there.
       if (Math.abs(f(p)) < 1e-6 * Math.abs(f(q))) continue

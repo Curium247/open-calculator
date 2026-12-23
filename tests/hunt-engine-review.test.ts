@@ -165,6 +165,7 @@ describe('equations with a slope, integral or limit inside', () => {
     solves('deriv(|t^2-4|,t,x)=0', [0])
     solves('deriv(1/t^2,t,x)=0', [])
     solves('floor(x)-1/2+0*sum(k*x,k,1,2)=0', [])
+    expect(roots('sum(k*x,k,1,4)*ln(x-3)=-700')).not.toContain(3)
   })
   it('keeps solutions at a jump or beside a pole', () => {
     solves('8floor(x)=int(t,t,0,x)*x^(1/3)', [-8.4141935273, -8, 0, 7.5550317784, 8])
