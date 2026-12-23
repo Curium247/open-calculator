@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { binomPdf, normalPdf } from '@/engine/numeric'
+import type { AngleMode } from '@/engine/exact'
 import type { GraphPreset } from '@/data/bagrutFormulas/types'
 import { normalizeInput } from '@/engine/tokenizer'
 import type { VarDef } from '@/engine/variables'
@@ -52,7 +53,7 @@ interface GraphStore {
   clear: () => void
   /**
    * `fresh` records a step even if the equations have not changed, for drags that move variables.
-   * `vars` also lets undo take back every variable set in the same go, for presets and links;
+   * `vars` also lets undo take back every variable and the angle unit set in the same go, for presets and links;
    * call it before setting them.
    */
   checkpoint: (opts?: { fresh?: boolean; vars?: boolean }) => void
@@ -103,33 +104,40 @@ const statsFrame = (s: StatsState): [number, number, number, number] => {
 
 /** What variables were before a step changed them, by the undo step that precedes it; null if there was none. */
 type Defs = Record<string, VarDef | null>
-const driven = new WeakMap<GraphItem[], Defs | (() => Defs)>()
-/** The variables that differ from `then`, as they were; looked at once the code that sets them has run. */
-function changedSince(then: VarDef[]): () => Defs {
-  let found: Defs | null = null
+/** `angle` is the unit before the step and the one it switched to, for presets and links that need another. */
+interface Changed { defs: Defs; angle?: [was: AngleMode, is: AngleMode] }
+const driven = new WeakMap<GraphItem[], Changed | (() => Changed)>()
+/** The variables that differ from `then`, as they were, and the angle unit; looked at once the code that sets them has run. */
+function changedSince(then: VarDef[], was: AngleMode): () => Changed {
+  let found: Changed | null = null
   const look = () => {
     if (found) return found
     const now = useVars.getState().defs
     const old = (n: string) => then.find((d) => d.name === n) ?? null
-    return (found = Object.fromEntries([...new Set([...then, ...now].map((d) => d.name))].filter((n) => old(n) !== (now.find((d) => d.name === n) ?? null)).map((n) => [n, old(n)])))
+    const is = useSettings.getState().angle
+    const defs: Defs = Object.fromEntries([...new Set([...then, ...now].map((d) => d.name))].filter((n) => old(n) !== (now.find((d) => d.name === n) ?? null)).map((n) => [n, old(n)]))
+    return (found = is === was ? { defs } : { defs, angle: [was, is] })
   }
   queueMicrotask(look)
   return look
 }
-/** Puts back the variables stored with a step and returns the present equations with the values they replace. */
+/** Puts back the variables and the angle unit stored with a step and returns the present equations with the values they replace. */
 function swapVars(to: GraphItem[], now: GraphItem[]): GraphItem[] {
   const entry = driven.get(to)
   if (!entry) return now
   // Used up: `to` is about to be the present, and later steps may start from it.
   driven.delete(to)
-  const saved = typeof entry === 'function' ? entry() : entry
+  const { defs: saved, angle } = typeof entry === 'function' ? entry() : entry
   const { defs, playing } = useVars.getState()
   const mine: Defs = Object.fromEntries(Object.keys(saved).map((n) => [n, defs.find((d) => d.name === n) ?? null]))
   const kept = defs.flatMap((d) => (Object.hasOwn(saved, d.name) ? (saved[d.name] ?? []) : d))
   const back = Object.entries(saved).flatMap(([n, d]) => (d && !mine[n] ? d : []))
   useVars.setState({ defs: [...kept, ...back], playing: playing.filter((n) => !Object.hasOwn(saved, n)) })
+  // A unit chosen by hand since then stays.
+  const turn = angle && useSettings.getState().angle === angle[1]
+  if (turn) useSettings.getState().set({ angle: angle[0] })
   const copy = [...now]
-  driven.set(copy, mine)
+  driven.set(copy, turn ? { defs: mine, angle: [angle[1], angle[0]] } : { defs: mine })
   return copy
 }
 
@@ -155,15 +163,15 @@ export const useGraph = create<GraphStore>()(
         if (same && !fresh && !vars) return
         const step = fresh || vars ? [...items] : items
         set({ past: [...past.slice(same ? 0 : -60, same ? -1 : undefined), step], future: [] })
-        if (vars) driven.set(step, changedSince(useVars.getState().defs))
+        if (vars) driven.set(step, changedSince(useVars.getState().defs, useSettings.getState().angle))
       },
       keepVar: (name) => {
         const step = get().past.at(-1)
         const def = useVars.getState().defs.find((d) => d.name === name)
         if (!step || !def) return
-        const saved = driven.get(step) ?? {}
+        const saved = driven.get(step) ?? { defs: {} }
         if (typeof saved === 'function') return
-        if (!Object.hasOwn(saved, name)) driven.set(step, { ...saved, [name]: def })
+        if (!Object.hasOwn(saved.defs, name)) driven.set(step, { ...saved, defs: { ...saved.defs, [name]: def } })
       },
       update: (id, patch, quiet = false) => {
         if (!quiet) get().checkpoint()
