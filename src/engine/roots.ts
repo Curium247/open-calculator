@@ -226,6 +226,8 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[], clues?: Parti
   const n = xs.length
 
   const add = (x: number, crossing = false) => {
+    // On a pole of tan both sides are so large that anything beside it is lost, and they seem equal.
+    if ([1 - 1e-6, 1 + 1e-6].every((k) => size(x) > 1e4 * size(k * x))) return
     // Prefer the tidy neighbour when it solves the equation at least as well.
     const [a, b] = [l(x), r(x)]
     let best = x
@@ -241,6 +243,9 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[], clues?: Parti
     // sin(x) = tan(x) is so flat around 2π that the search stops short of the end of the window.
     best = [xs[0], xs[n - 1]].find((t) => Math.abs(t - x) <= 1e-7 * Math.max(1, Math.abs(x)) && Math.abs(f(t)) <= 1e-15) ?? best
     if (!Number.isFinite(f(best))) return
+    // x²/sin²(x) equals 1 to the last digit all the way down to its hole at 0, never at it.
+    const hole = snap(x, 1e-6)
+    if (!Number.isFinite(f(hole)) && [0.5, 0.25].every((k) => { const t = hole + k * (x - hole); return Math.abs(f(t)) <= 1e-9 * size(t) })) return
     // eˣ/tan(x) heads for 0 at π/2, but does not exist there.
     const ulp = 2.3e-16 * Math.abs(best)
     const wide = 1e-9 * Math.max(1, Math.abs(best))
@@ -250,9 +255,10 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[], clues?: Parti
 
   /**
    * Far out, rounding alone can make (1 + 1/x)ˣ − e change sign, and terms such as e⁻ˣ fade until a sum
-   * of positive terms seems to touch 0. A root there must stand out: |f| grows steadily on both sides.
+   * of positive terms seems to touch 0. A root there must stand out: |f| grows steadily on both sides, and no
+   * part of the equation has run out of numbers.
    */
-  const clear = (a: number, x: number, b: number): boolean => Math.abs(x) <= trust || [a, b].every((t) => {
+  const clear = (a: number, x: number, b: number): boolean => Math.abs(x) <= trust || !overflows(x, x) && [a, b].every((t) => {
     const ys = [0, 0.25, 0.5, 0.75, 1].map((k) => f(x + k * (t - x)))
     const jitter = [1, 2, 3, 5, 7, 11].map((k) => Math.abs(f(x + k * 1e-5 * (t - x))))
     return Math.max(...jitter) < 0.01 * Math.abs(ys[4]) && ys.every((y, i) => i === 0 || (Math.abs(y) > Math.abs(ys[i - 1]) && y * ys[4] > 0))
@@ -307,8 +313,10 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[], clues?: Parti
     const [from, to] = [Math.max(p.x, xs[0]), Math.min(q.x, xs[n - 1])]
     const blurred = to - from < BLUR * Math.max(1, Math.abs(from))
     if (blurred || past.some((y) => y < 1e-12)) {
-      // The root sits in the middle, unless the search began or ended on it.
-      const x = [xs[0], xs[n - 1]].find((t) => t >= a && t <= b) ?? (from + to) / 2
+      // The root sits near the middle, on a round number if there is one, unless the search began or ended on it.
+      const middle = (from + to) / 2
+      const tidy = snap(middle, (0.501 * (to - from)) / Math.max(1, Math.abs(middle)))
+      const x = [xs[0], xs[n - 1]].find((t) => t >= a && t <= b) ?? (same(tidy) ? tidy : middle)
       if (Math.abs(x) <= trust && (blurred || (width && !past.some(Number.isNaN))) && same(x)) add(x)
       return
     }
@@ -320,9 +328,10 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[], clues?: Parti
       let j = i
       while (j + 1 < n && zero[j + 1]) j++
       // Both sides underflowing to 0 far from the origin is not a solution.
-      const outside = [i - 1, j + 1].filter((k) => k >= 0 && k < n && ok[k])
+      // The nearest sample that is not 0 tells, beyond any poles in between, as in 2ˣ/sin(x).
+      const outside = [-1, 1].map((d) => { let k = d < 0 ? i - 1 : j + 1; while (k >= 0 && k < n && (!ok[k] || ys[k] === 0)) k += d; return k }).filter((k) => k >= 0 && k < n)
       // A narrow run is different: x⁴ underflows close to 0 because 0 is the root.
-      const underflow = xs[j] - xs[i] >= BLUR && ls[i] === 0 && rs[i] === 0 && outside.some((k) => ys[k] !== 0 && Math.abs(ys[k]) < 1e-200)
+      const underflow = xs[j] - xs[i] >= BLUR && ls[i] === 0 && rs[i] === 0 && outside.some((k) => Math.abs(xs[k]) > 1e-6 && (Math.abs(ys[k]) < 1e-200 || overflows(xs[k], xs[k < i ? i : j])))
       if (!underflow) {
         const wide = j > i || [i - 1, i + 1].some((k) => k >= 0 && k < n && same(xs[i] + (xs[k] - xs[i]) / 2) && same(xs[i] + (xs[k] - xs[i]) / 4))
         if (wide && (j === i || xs[j] - xs[i] < BLUR || same((xs[i] + xs[i + 1]) / 2))) stretch(xs[i], xs[j])
@@ -346,13 +355,15 @@ export function searchRoots(l: Fn1, r: Fn1, xs: readonly number[], clues?: Parti
     if (!ok[i] || !ok[i - 1] || zero[i - 1]) continue
     if (ys[i] * ys[i - 1] < 0) { cross(xs[i - 1], xs[i]); continue }
     const [a, b, c] = [ys[i - 2], ys[i - 1], ys[i]].map(Math.abs)
-    if (i < 2 || !ok[i - 2] || zero[i - 2] || !(b <= a && b <= c) || ys[i - 2] * ys[i - 1] < 0) continue
+    if (i < 2 || !ok[i - 2] || zero[i - 2] || !(b <= a * (1 + 1e-12) && b <= c * (1 + 1e-12)) || ys[i - 2] * ys[i - 1] < 0) continue
     if (Math.max(a, c) - b <= 1e-13 * (Math.abs(ls[i - 1]) + Math.abs(rs[i - 1]))) continue // level up to rounding
     // The curve dips towards 0 without a change of sign: it may touch, cross twice, or turn back.
     const sign = Math.sign(ys[i - 1])
     const dip: Fn1 = (t) => sign * f(t)
-    let m = minimize(dip, xs[i - 2], xs[i])
-    if (dip(m) < 0 && !same(m)) { cross(xs[i - 2], m); cross(m, xs[i]); continue }
+    // The first point found on the other side tells most: going on would end in a pole, if there is one.
+    let across: number | null = null
+    let m = minimize((t) => { const y = dip(t); if (y < 0) across ??= t; return y }, xs[i - 2], xs[i])
+    if (across !== null && !same(across)) { cross(xs[i - 2], across); cross(across, xs[i]); continue }
     // Golden section only resolves √ε; the zero of the slope is far sharper.
     const h = 1e-4 * (xs[i] - xs[i - 2])
     const incline: Fn1 = (t) => dip(t + h) - dip(t - h)

@@ -138,8 +138,14 @@ const GK_X = [0.991455371120813, 0.949107912342759, 0.864864423359769, 0.7415311
 const GK_K = [0.022935322010529, 0.063092092629979, 0.104790010322250, 0.140653259715525, 0.169004726639267, 0.190350578064785, 0.204432940075298, 0.209482141084728]
 const GK_G = [0, 0.129484966168870, 0, 0.279705391489277, 0, 0.381830050505119, 0, 0.417959183673469]
 
-/** [integral, error estimate, integral of |f|] */
-function gk15(f: Fn1, a: number, b: number): [number, number, number] {
+/**
+ * A second look at the same samples: weights that give 0 for every polynomial up to degree 12, with opposite signs
+ * left and right. Two jumps placed evenly around the middle cancel in Kronrod − Gauss, but not here.
+ */
+const LOPSIDED = GK_X.slice(0, 7).map((x, i, xs) => xs.reduce((p, y, j) => (j === i ? p : p / (x * x - y * y)), 1 / x)).map((w, _, ws) => w / ws.reduce((s, t) => s + Math.abs(t), 0))
+
+/** [integral, error estimate, integral of |f|, f at the two outermost samples: left, right, left, right] */
+function gk15(f: Fn1, a: number, b: number): [number, number, number, number[]] {
   const c = (a + b) / 2
   const h = (b - a) / 2
   const at = (x: number): number => {
@@ -152,14 +158,18 @@ function gk15(f: Fn1, a: number, b: number): [number, number, number] {
   let k = 0
   let g = 0
   let size = 0
+  let jumps = 0
+  const ends: number[] = []
   for (let i = 0; i < 8; i++) {
     const p = i === 7 ? 0 : at(c - h * GK_X[i])
     const q = at(c + h * GK_X[i])
     k += GK_K[i] * (p + q)
     g += GK_G[i] * (p + q)
     size += GK_K[i] * (Math.abs(p) + Math.abs(q))
+    if (i < 7) jumps += LOPSIDED[i] * (q - p)
+    if (i < 2) ends.push(p, q)
   }
-  return [k * h, Math.abs((k - g) * h), size * h]
+  return [k * h, Math.max(Math.abs(k - g), Math.abs(jumps) > 1e-6 * size ? Math.abs(jumps) : 0) * h, size * h, ends]
 }
 
 /** Integral over a ray [a, ∞) or (−∞, a], summed over blocks that double in length. */
@@ -206,7 +216,20 @@ function squeezed(g: Fn1): { v: number; size: number } {
   return p.e <= 1e-6 * Math.max(1, p.size) ? { v: p.sum, size: p.size } : { v: NaN, size: NaN }
 }
 
-interface Part { a: number; b: number; v: number; e: number; s: number; /** Errors of the parts this one was cut from. */ past: number[] }
+/** A jump, as of floor(x), between the outermost sample of [a, b] and its end, where gk15 cannot see it. */
+function hiddenJump(f: Fn1, { a, b, ends }: Part): number | null {
+  const [c, h] = [(a + b) / 2, (b - a) / 2]
+  for (const [i, d] of [-h, h].entries()) {
+    let [p, q] = [c + d * GK_X[0], c + d * (1 - 1e-12)]
+    const [y, tip] = [ends[i], f(q)]
+    if (!(Math.abs(tip - y) > 2 * Math.abs(y - ends[i + 2]) + 1e-9 * Math.abs(y))) continue
+    for (let k = 0; k < 60; k++) { const m = (p + q) / 2; if (m === p || m === q) break; if (Math.abs(f(m) - y) < Math.abs(f(m) - tip)) p = m; else q = m }
+    if (Math.abs(f(q) - f(p)) >= 0.5 * Math.abs(tip - y)) return q
+  }
+  return null
+}
+
+interface Part { a: number; b: number; v: number; e: number; s: number; ends: number[]; /** Errors of the parts this one was cut from. */ past: number[] }
 
 function piece(f: Fn1, a: number, b: number, panels: number, tol: number): { v: number; size: number; /** The best estimate and its error, even when v was refused. */ sum: number; e: number } {
   const bad = { v: NaN, size: NaN, sum: NaN, e: NaN }
@@ -214,8 +237,8 @@ function piece(f: Fn1, a: number, b: number, panels: number, tol: number): { v: 
   // Running totals steer the loop; the answer is added up afresh at the end.
   let [error, all] = [0, 0]
   const push = (p: number, q: number, past: number[]) => {
-    const [v, e, s] = gk15(f, p, q)
-    parts.push({ a: p, b: q, v, e, s, past })
+    const [v, e, s, ends] = gk15(f, p, q)
+    parts.push({ a: p, b: q, v, e, s, ends, past })
     error += e
     all += s
   }
@@ -226,7 +249,7 @@ function piece(f: Fn1, a: number, b: number, panels: number, tol: number): { v: 
   for (let iter = 0; iter < 1200; iter++) {
     if (!Number.isFinite(all)) return bad
     // Corners settle quickly; past that point extra halving only chases rounding errors.
-    if (error <= (iter < 80 ? tol : Math.max(tol, 1e-11)) * all) break
+    if (error <= (iter < 400 ? tol : Math.max(tol, 1e-11)) * all) break
     let worst = 0
     for (let i = 1; i < parts.length; i++) if (parts[i].e > parts[worst].e) worst = i
     const p = parts[worst]
@@ -240,6 +263,13 @@ function piece(f: Fn1, a: number, b: number, panels: number, tol: number): { v: 
     all -= p.s
     push(p.a, m, past)
     push(m, p.b, past)
+  }
+  for (const p of [...parts]) {
+    const at = hiddenJump(f, p)
+    if (at === null || !splits(p)) continue
+    parts.splice(parts.indexOf(p), 1)
+    push(p.a, at, [])
+    push(at, p.b, [])
   }
   const size = total('s')
   const [sum, e] = [total('v'), total('e')]
@@ -255,14 +285,15 @@ export function integrate(f: Fn1, a: number, b: number, tol = 1e-11, nested = fa
   if (!Number.isFinite(a) || !Number.isFinite(b)) {
     const from = Number.isFinite(a) ? a : Number.isFinite(b) ? b : 0
     sum = [...(b === Infinity ? [tail(f, from, 1, nested)] : []), ...(a === -Infinity ? [tail(f, from, -1, nested)] : [])]
-  } else if (b - a <= 64) {
+  } else if (b - a <= 64 || (tol > 1e-12 && !nested)) {
+    // A search asks for thousands of integrals and gets by with a coarser start.
     sum = [piece(f, a, b, b - a <= 8 || tol > 1e-12 ? 4 : 16, tol)]
   } else {
     // A wide range can hide a narrow peak between sample points, so look closely around the origin.
     const cuts = [a, b, 0]
     for (let r = 16; r < Math.max(-a, b); r *= 2) cuts.push(r, -r)
     const at = [...new Set(cuts)].filter((c) => c >= a && c <= b).sort((p, q) => p - q)
-    sum = at.slice(1).map((c, i) => piece(f, at[i], c, nested ? 32 : tol > 1e-12 ? 8 : Math.min(1024, Math.max(32, Math.ceil(c - at[i]))), tol))
+    sum = at.slice(1).map((c, i) => piece(f, at[i], c, nested ? 32 : Math.min(1024, Math.max(32, Math.ceil(c - at[i]))), tol))
   }
   const v = sum.reduce((s, p) => s + p.v, 0)
   // Areas that cancel leave rounding dust behind.
@@ -315,6 +346,14 @@ function sideLimit(y: Fn1, t0: number, steps = 27): number | null {
       const scale = Math.max(Math.abs(q), Math.max(...w) - Math.min(...w), seen(k + width + 1))
       const e = Math.abs(p - q)
       if (!(e <= 1e-6 * scale)) continue
+      // While x and its decimals double together, floor(x)/x seems to head elsewhere. A true limit is approached
+      // at the same rate at points that are no simple multiple of x.
+      const [last, prev] = [w[width] - q, w[width - 1] - q]
+      const rate = last && prev ? Math.max(0, -Math.log2(Math.abs(last / prev))) : 0
+      const slack = 0.05 * Math.max(Math.abs(last), Math.abs(prev)) + e + 1e-7 * scale
+      if ([2 + Math.sqrt(3), 3 + Math.SQRT2, 7 + Math.sqrt(5)].some((d) => Math.abs(y((t0 * 2 ** -(k + width)) / d) - q - last * d ** -rate) > slack)) continue
+      // Rounding errors grow on the way: a later guess does not overrule an earlier good one.
+      if (best && best.e <= 1e-7 * best.scale && Math.abs(q - best.v) > 1000 * best.e) continue
       if (!best || e / (scale || 1) < best.e / (best.scale || 1)) best = { v: q, e, scale }
       if (e <= 1e-10 * scale) break
     }
@@ -325,6 +364,8 @@ function sideLimit(y: Fn1, t0: number, steps = 27): number | null {
     if (Math.abs(best.v) <= (sharp ? 1e-11 : 1e-6) * best.scale) return 0
     return snap(best.v, sharp ? 1e-9 : 1e-7)
   }
+  // x² + x³/|x| left of 0 is nothing but rounding errors.
+  if (ys.every((v) => Math.abs(v) <= 1e-12)) return 0
   // Growing without bound: each doubling adds at least as much as the one before, as ln does.
   const real = ys.filter((v) => !Number.isNaN(v))
   const end = real.slice(-8)
@@ -335,14 +376,20 @@ function sideLimit(y: Fn1, t0: number, steps = 27): number | null {
     const step = (v - end[i - 1]) * sign
     return v * sign > 0 && step > 0 && (i < 2 || step >= 0.98 * (end[i - 1] - end[i - 2]) * sign)
   })
-  if (grows) return sign * Infinity
+  // Rounding errors of x² − x² may grow too, but only as long as x keeps doubling.
+  if (grows) return [3 + Math.SQRT2, 5 + Math.sqrt(5), 9 + Math.sqrt(7)].every((k) => { const v = y((t0 * 2 ** (1 - steps)) / k) * sign; return Number.isNaN(v) || v >= end[end.length - 1] * sign }) ? sign * Infinity : NaN
   return ys.slice(-10).every(Number.isNaN) && real.length < 6 ? null : NaN
 }
 
 /** Two-sided limit, or the one-sided one where f exists on a single side only. `unit` widens the first step. */
 export function limit(f: Fn1, a: number, unit = 1, steps?: number): number {
   if (Number.isNaN(a)) return NaN
-  if (!Number.isFinite(a)) return sideLimit((t) => f(Math.sign(a) / t), 0.0473) ?? NaN
+  if (!Number.isFinite(a)) {
+    const v = sideLimit((t) => f(Math.sign(a) / t), 0.0473) ?? NaN
+    // x³ − x² · x is nothing but rounding errors.
+    if (Number.isNaN(v) && [21.3, 42.7, 85.1, 170.9].every((x) => Math.abs(f(Math.sign(a) * x)) <= 4e-16 * x ** 3)) return 0
+    return snap(v, 1e-7)
+  }
   const t0 = 0.0473 * unit * Math.max(1, Math.abs(a))
   const [l, r] = [sideLimit((t) => f(a - t), t0, steps), sideLimit((t) => f(a + t), t0, steps)]
   if (l === null || r === null) return l ?? r ?? NaN
