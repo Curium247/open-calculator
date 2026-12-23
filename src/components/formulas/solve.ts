@@ -5,11 +5,12 @@ import { evalExact, evaluate, type Env } from '@/engine/evaluate'
 import { rational, type AngleMode } from '@/engine/exact'
 import { solveFormula, type FormulaResult } from '@/engine/formulaSolver'
 import { nameLatex, toLatex } from '@/engine/latex'
+import { freeVars } from '@/engine/names'
 import { parse } from '@/engine/parser'
 import { show } from '@/engine/present'
 import { substitute } from '@/engine/symbolic'
 import type { Step } from '@/engine/steps'
-import { wholeSolutions } from './integer'
+import { roundingOf, wholeSolutions, type Rounding } from './integer'
 import { numberText } from './number'
 import { balance, type Balance } from './weigh'
 
@@ -37,7 +38,7 @@ function checkGiven(v: FormulaVar, x: number, angle: AngleMode): BadGiven | null
 }
 
 /** Reads one typed value; reports what is actually wrong with it. */
-function readGiven(name: string, text: string, env: Env): { src: string; value: number } {
+function readGiven(name: string, text: string, env: Env): { src: string; value: number; rounding: Rounding } {
   const src = numberText(text)
   const p = parse(src, new Set(Object.keys(env.vars)))
   const bad = p.diagnostics.find((d) => d.severity === 'error')
@@ -46,7 +47,7 @@ function readGiven(name: string, text: string, env: Env): { src: string; value: 
   if (p.node.type === 'rel' || p.node.type === 'chain') throw new CalcError('SYNTAX', undefined, { token: src })
   const value = evaluate(p.node, env)
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new CalcError('NOT_A_NUMBER', undefined, { token: src })
-  return { src, value }
+  return { src, value, rounding: roundingOf(src, value, freeVars(p.node).size > 0) }
 }
 
 const same = (p: Balance | null, tolerance: number) => !!p && Math.abs(p.l - p.r) <= tolerance * Math.max(Math.abs(p.l), Math.abs(p.r))
@@ -114,13 +115,15 @@ export function solveFor(f: Formula, unknown: string, given: Record<string, stri
   const target = f.vars.find((v) => v.name === unknown)!
   const values: Record<string, number> = {}
   const texts: Record<string, string> = {}
+  const rounding: Record<string, Rounding> = {}
   for (const v of f.vars) {
     if (v.name === unknown) continue
-    const { src, value } = readGiven(v.name, given[v.name], env)
+    const { src, value, rounding: how } = readGiven(v.name, given[v.name], env)
     const bad = checkGiven(v, value, env.angle)
     if (bad) return bad
     values[v.name] = value
     texts[v.name] = src
+    rounding[v.name] = how
   }
   const equation = f.rearranged?.[unknown] ?? f.equation!
   const eq = parse(equation, new Set(f.vars.map((v) => v.name))).node
@@ -138,11 +141,11 @@ export function solveFor(f: Formula, unknown: string, given: Record<string, stri
     let hints: number[] = []
     // Without the demand for a whole number: a term copied with ten digits gives n = 1000.0000003.
     try { hints = solveFormula(equation, unknown, texts, { min: target.min }, env).solutions.map((s) => s.value) } catch { /* the search below has to do */ }
-    const found = wholeSolutions(eq, unknown, target.min ?? 0, values, env, [...hints, ...(result?.solutions.map((s) => s.value) ?? [])], wholes)
+    const found = wholeSolutions(eq, unknown, target.min ?? 0, values, rounding, env, [...hints, ...(result?.solutions.map((s) => s.value) ?? [])], wholes)
     if (!found) {
       // So many fit that they cannot be listed: n = 1, 3, 5, … for q = −1. Then the solver's own word counts, if its answers hold.
       if (!result) throw failure
-      if (result.solutions.every((s) => balance(eq, unknown, s.value, values, env)?.off === 0)) return result
+      if (result.solutions.every((s) => balance(eq, unknown, s.value, values, env)?.gap === 0)) return result
     }
     if (!found?.length) throw new CalcError('NO_SOLUTION', undefined, { name: unknown })
     if (result && result.solutions.length === found.length && result.solutions.every((s, i) => s.value === found[i])) return result
