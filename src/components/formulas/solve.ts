@@ -1,14 +1,17 @@
 import type { Formula, FormulaVar } from '@/data/bagrutFormulas'
-import type { RelNode } from '@/engine/ast'
+import type { Node, RelNode } from '@/engine/ast'
 import { CalcError, type ErrorCode } from '@/engine/errors'
-import { evaluate, type Env } from '@/engine/evaluate'
-import type { AngleMode } from '@/engine/exact'
+import { evalExact, evaluate, type Env } from '@/engine/evaluate'
+import { rational, type AngleMode } from '@/engine/exact'
 import { solveFormula, type FormulaResult } from '@/engine/formulaSolver'
+import { nameLatex, toLatex } from '@/engine/latex'
 import { parse } from '@/engine/parser'
-import { normalizeInput } from '@/engine/tokenizer'
+import { show } from '@/engine/present'
+import { substitute } from '@/engine/symbolic'
+import { numberText } from './number'
 
 /** A typed value that the quantity can never have, such as a side of −3 or a probability of 1.4. */
-export interface BadGiven { kind: 'bad'; name: string; need: 'above' | 'atLeast' | 'between' | 'inside' | 'whole'; min: string; max: string }
+export interface BadGiven { kind: 'bad'; name: string; need: 'nonzero' | 'above' | 'atLeast' | 'between' | 'inside' | 'whole'; min: string; max: string }
 export type Answer = { kind: 'solved'; result: FormulaResult } | { kind: 'any' } | BadGiven
 
 const HALF: Record<AngleMode, number> = { DEG: 180, RAD: Math.PI, GRAD: 200 }
@@ -20,6 +23,7 @@ function limits(v: FormulaVar, angle: AngleMode): { min: number; max: number; op
 
 function checkGiven(v: FormulaVar, x: number, angle: AngleMode): BadGiven | null {
   const { min, max, open } = limits(v, angle)
+  if (v.nonzero && x === 0) return { kind: 'bad', name: v.name, need: 'nonzero', min: '0', max: '' }
   const low = open ? x <= min : x < min
   const high = open ? x >= max : x > max
   const whole = !v.integer || Number.isInteger(x)
@@ -31,7 +35,7 @@ function checkGiven(v: FormulaVar, x: number, angle: AngleMode): BadGiven | null
 
 /** Reads one typed value; reports what is actually wrong with it. */
 function readGiven(name: string, text: string, env: Env): { src: string; value: number } {
-  const src = normalizeInput(text)
+  const src = numberText(text)
   const p = parse(src, new Set(Object.keys(env.vars)))
   const bad = p.diagnostics.find((d) => d.severity === 'error')
   if (bad) throw new CalcError(bad.code as ErrorCode, bad.span, bad.params)
@@ -42,17 +46,48 @@ function readGiven(name: string, text: string, env: Env): { src: string; value: 
   return { src, value }
 }
 
-/** True when the unknown makes no difference: 0·x = 0, or the ratio of a sequence with a single term. */
-function anyValueFits(eq: RelNode, v: FormulaVar, values: Record<string, number>, env: Env): boolean {
+/** Both sides of the equation with the unknown set to x; null where they are undefined. */
+function sides(eq: RelNode, name: string, x: number, values: Record<string, number>, env: Env): [number, number] | null {
+  try {
+    const at: Env = { ...env, vars: { ...values, [name]: x }, exact: {}, broken: {} }
+    const [l, r] = [evaluate(eq.l, at), evaluate(eq.r, at)]
+    return typeof l === 'number' && typeof r === 'number' && Number.isFinite(l) && Number.isFinite(r) ? [l, r] : null
+  } catch { return null }
+}
+const same = (p: [number, number] | null, tolerance: number) => !!p && Math.abs(p[0] - p[1]) <= tolerance * Math.max(Math.abs(p[0]), Math.abs(p[1]))
+
+/** What happens when the unknown drops out: 0·x = 0 is true for every value, 0·x = 1 for none. */
+function withoutUnknown(eq: RelNode, v: FormulaVar, values: Record<string, number>, env: Env): 'any' | 'none' | null {
   const { min, max } = limits(v, env.angle)
-  const probes = v.integer ? [min + 1, min + 4, min + 9] : Number.isFinite(max) ? [0.13, 0.47, 0.81].map((k) => min + k * (max - min)) : [1.37, 47.1, 1290]
-  return probes.every((x) => {
-    try {
-      const at: Env = { ...env, vars: { ...values, [v.name]: x }, exact: {}, broken: {} }
-      const [l, r] = [evaluate(eq.l, at), evaluate(eq.r, at)] as number[]
-      return Math.abs(l - r) <= 1e-13 * Math.max(Math.abs(l), Math.abs(r))
-    } catch { return false }
-  })
+  // The very large and very small probes tell a coefficient of 0 from one that is merely tiny.
+  const probes = v.integer ? [min, min + 1, min + 4, min + 9, 1e15] : Number.isFinite(max) ? [0.13, 0.47, 0.81].map((k) => min + k * (max - min)) : [1e-150, 1.37, 47.1, 1290, 1e150]
+  const at = probes.map((x) => sides(eq, v.name, x, values, env))
+  if (at.every((p) => same(p, 1e-13))) return 'any'
+  return at.every((p) => p && p[0] === at[0]![0] && p[1] === at[0]![1]) ? 'none' : null
+}
+
+/**
+ * The angle 0, 90° or 180° when the equation holds there. Rounding hides these from the solver: with
+ * |u| = |v| = √13 the cosine comes out a hair above or below 1, so it finds nothing, or 0.000001°.
+ */
+function landmark(eq: RelNode, v: FormulaVar, values: Record<string, number>, env: Env): number | null {
+  if (!v.angle) return null
+  const half = HALF[env.angle]
+  return [half / 2, ...(v.flat ? [0, half] : [])].find((x) => same(sides(eq, v.name, x, values, env), 1e-14)) ?? null
+}
+
+/** A short solution for such an angle: the numbers put in, and the angle that makes them true. */
+function atLandmark(eq: RelNode, name: string, x: number, texts: Record<string, string>, env: Env): FormulaResult {
+  const half = HALF[env.angle]
+  const exact = env.angle !== 'RAD' ? rational(x) : x === 0 ? rational(0) : evalExact(parse(x === half ? 'π' : 'π/2').node!, env)
+  const put = Object.entries(texts).reduce<Node>((n, [k, src]) => substitute(n, k, parse(src, new Set(Object.keys(env.vars))).node!), eq)
+  return {
+    solutions: [{ value: x, exact }],
+    steps: [
+      { key: 'formula', latex: toLatex(eq) }, { key: 'substitute', latex: toLatex(put) },
+      { key: 'result', latex: `${nameLatex(name)}=${show(x, exact, { digits: 8, exact: true }).latex}${env.angle === 'DEG' ? '^{\\circ}' : ''}` },
+    ],
+  }
 }
 
 const OR = '\\;\\lor\\;'
@@ -72,21 +107,37 @@ export function solveFor(f: Formula, unknown: string, given: Record<string, stri
   }
   const equation = f.rearranged?.[unknown] ?? f.equation!
   const eq = parse(equation, new Set(f.vars.map((v) => v.name))).node
-  if (eq?.type === 'rel' && anyValueFits(eq, target, values, env)) return { kind: 'any' }
+  if (eq?.type !== 'rel') throw new CalcError('SYNTAX', undefined, { token: equation })
+  const without = withoutUnknown(eq, target, values, env)
+  if (without === 'any') return { kind: 'any' }
+  if (without === 'none') throw new CalcError('NO_SOLUTION', undefined, { name: unknown })
 
   const half = HALF[env.angle]
+  const solve = (): FormulaResult => {
+    try {
+      return solveFormula(equation, unknown, texts, target, env)
+    } catch (e) {
+      if (!target.flat || !(e instanceof CalcError) || e.code !== 'NO_SOLUTION') throw e
+      // The solver keeps triangle angles strictly inside the range; these may sit on its ends.
+      return solveFormula(equation, unknown, texts, { min: 0, max: half }, env)
+    }
+  }
+  const special = landmark(eq, target, values, env)
   let result: FormulaResult
   try {
-    result = solveFormula(equation, unknown, texts, target, env)
+    result = solve()
+    const off = result.solutions.map((s) => Math.abs(s.value - (special ?? NaN)) / half)
+    if (special !== null && off.every((d) => d < 1e-5) && (off.length > 1 || off[0] > 1e-12)) result = atLandmark(eq, unknown, special, texts, env)
   } catch (e) {
-    if (!target.flat || !(e instanceof CalcError) || e.code !== 'NO_SOLUTION') throw e
-    // The solver keeps triangle angles strictly inside the range; these may sit on its ends.
-    result = solveFormula(equation, unknown, texts, { min: 0, max: half }, env)
+    if (special === null || !(e instanceof CalcError)) throw e
+    result = atLandmark(eq, unknown, special, texts, env)
   }
 
   const { min, max, open } = limits(target, env.angle)
   const dust = 1e-14 * Math.max(0, ...Object.values(values).map(Math.abs))
-  const fits = result.solutions.map((s) => (!open || (s.value > min + dust && s.value < max)) && (f.possible?.({ ...values, [unknown]: s.value }, half) ?? true))
+  // Beside a root at the limit itself, such as a side of 0, rounding leaves one just above it. Any other tiny answer is real.
+  const rootAtLimit = open && same(sides(eq, unknown, min, values, env), 1e-14)
+  const fits = result.solutions.map((s) => (!open || (s.value > min + (rootAtLimit ? dust : 0) && s.value < max)) && !(target.nonzero && s.value === 0) && (f.possible?.({ ...values, [unknown]: s.value }, half) ?? true))
   if (fits.every(Boolean)) return { kind: 'solved', result }
   if (!fits.some(Boolean)) throw new CalcError('NO_SOLUTION', undefined, { name: unknown })
   // Take the impossible answers out of the closing step as well, and say that this happened.

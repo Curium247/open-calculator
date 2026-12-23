@@ -100,7 +100,7 @@ describe('the solver form', () => {
     expect(solve('arithmetic-term', 'd', { a_n: '5', a_1: '5', n: '1' })).toBe('any')
     expect(solve('geometric-sum', 'q', { S_n: '5.3', a_1: '5.3', n: '1' })).toBe('any')
     expect(solve('arithmetic-sum', 'n', { S_n: '0', a_1: '0', d: '0' })).toBe('any')
-    expect(solve('linear-equation', 'x', { a: '0', b: '3', c: '4' })).toBe('DIV_ZERO')
+    expect(solve('linear-equation', 'x', { a: '0', b: '3', c: '4' })).toBe('NO_SOLUTION')
     expect(solve('linear-equation', 'x', { a: '2', b: '3', c: '3' })).toEqual([0])
   })
   it('reads pasted typography and names the real problem in a half-typed value', () => {
@@ -114,6 +114,68 @@ describe('the solver form', () => {
     expect(solve('combinations', 'k', { C: '35', n: '7' })).toEqual([3, 4])
     expect(solve('combinations', 'n', { C: '35', k: '3' })).toEqual([7])
     expect(solve('combinations', 'C', { n: '3', k: '5' })).toBe('COMB_DOMAIN')
+  })
+})
+
+describe('answers near a limit', () => {
+  it.each([
+    ['growth-decay', 'q', { M_t: '3.01*10^23', M_0: '6.02*10^23', t: '1' }, [0.5]], ['growth-decay', 'q', { M_t: '2*10^14', M_0: '10^14', t: '1' }, [2]],
+    ['similarity-area', 'k', { 0: '4*10^15', 1: '10^15' }, [2]], ['sin-ratio', 'α', { a: '3*10^15', c: '6*10^15' }, [30]],
+    ['law-of-sines', 'β', { a: '5*10^15', α: '30', b: '5*10^15' }, [30]], ['geometric-infinite', 'q', { S: '2*10^14', a_1: '10^14' }, [0.5]],
+    ['thales', 'a', { b: '2', c: '10^15', d: '2*10^15' }, [1]], ['law-of-cosines', 'a', { b: '5*10^15', c: '5*10^15', γ: '60' }, [5e15]],
+    ['pythagoras', 'c', { a: '3*10^(-20)', b: '4*10^(-20)' }, [5e-20]], ['linear-equation', 'x', { a: '10^(-20)', b: '1', c: '1' }, [0]],
+  ] as [string, string, Record<string, string>, number[]][])('%s for %s with very large or small inputs', (id, u, given, want) => {
+    const names = byId(id).vars.map((v) => v.name).filter((n) => n !== u)
+    const got = solve(id, u, '0' in given ? Object.fromEntries(names.map((n, i) => [n, given[i]])) : given)
+    expect(got).toEqual(want)
+  })
+  it('tiny axes of an ellipse and a hyperbola', () => {
+    // 3²/5² + y²/b² = 1 with y = 4 gives b = 5; the hyperbola 5²/3² − y²/b² = 1 with y = 4 gives b = 3.
+    const e = solve('ellipse', 'b', { x: '3*10^(-9)', a: '5*10^(-9)', y: '4*10^(-9)' }) as number[]
+    expect(e[0] * 1e9).toBeCloseTo(5, 6)
+    const h = solve('hyperbola', 'b', { x: '5*10^(-9)', a: '3*10^(-9)', y: '4*10^(-9)' }) as number[]
+    expect(h[0] * 1e9).toBeCloseTo(3, 6)
+  })
+  it('agrees with scaling: sizes in other units give the same shape', () => {
+    // Multiplying every length by 10^15 or 10^−9 changes no angle and scales every side.
+    for (const k of ['10^15', '10^(-9)', '10^6']) for (const [a, b, g] of [[3, 4, 90], [7, 5, 60], [5, 5, 60], [2, 9, 135]]) {
+      const c = (solve('law-of-cosines', 'c', { a: `${a}*${k}`, b: `${b}*${k}`, γ: String(g) }) as number[])[0]
+      const one = Math.sqrt(a * a + b * b - 2 * a * b * Math.cos((g * Math.PI) / 180))
+      expect(c / Number(evaluateLine(k, emptyEnv()).outcome.kind === 'value' ? (evaluateLine(k, emptyEnv()).outcome as { value: number }).value : NaN)).toBeCloseTo(one, 6)
+    }
+  })
+  it('parallel vectors whose lengths are roots', () => {
+    expect(solve('vector-angle', 'θ', { D: '13', U: 'sqrt(13)', V: 'sqrt(13)' })).toEqual([0])
+    expect(solve('vector-angle', 'θ', { D: '-61', U: 'sqrt(61)', V: 'sqrt(61)' })).toEqual([180])
+    for (const angle of ['DEG', 'RAD', 'GRAD'] as const) {
+      const half = { DEG: 180, RAD: 3.14159265, GRAD: 200 }[angle]
+      for (let x = -4; x <= 4; x++) for (let y = 1; y <= 4; y++) for (const k of [-3, -1, 1, 2]) {
+        const n = x * x + y * y
+        expect(solve('vector-angle', 'θ', { D: String(k * n), U: `sqrt(${n})`, V: `sqrt(${k * k * n})` }, angle), `${x},${y} times ${k}`).toEqual([k > 0 ? 0 : half])
+      }
+    }
+  })
+  it('right angles hidden by rounding give one angle, not none or two', () => {
+    for (let k = 1; k <= 40; k++) {
+      expect(solve('law-of-sines', 'β', { a: `${k}*sqrt(3)`, α: '60', b: `${2 * k}` }), String(k)).toEqual([90])
+      expect(solve('law-of-cosines', 'γ', { a: `sqrt(${k})`, b: '3', c: `sqrt(${k + 9})` }), String(k)).toEqual([90])
+    }
+  })
+  it('still finds the angle between vectors that are not parallel', () => {
+    expect(solve('vector-angle', 'θ', { D: '6', U: '3', V: '4' })).toEqual([60])
+    expect(solve('vector-angle', 'θ', { D: '0', U: '3', V: '4' })).toEqual([90])
+    expect(solve('vector-angle', 'θ', { D: '13', U: '3', V: '4' })).toBe('INV_TRIG_DOMAIN')
+    // cos θ = 1 − 1/20000, about 0.57°
+    expect((solve('vector-angle', 'θ', { D: '19999', U: '1', V: '20000' }) as number[])[0]).toBeCloseTo((Math.acos(0.99995) * 180) / Math.PI, 6)
+  })
+  it('a ratio of 0 is refused, and 0 as an answer for it too', () => {
+    expect(solve('geometric-term', 'n', { a_n: '0', a_1: '5', q: '0' })).toBe('q:nonzero')
+    expect(solve('geometric-term', 'q', { a_n: '0', a_1: '5', n: '3' })).toBe('NO_SOLUTION')
+    expect(solve('geometric-term', 'a_n', { a_1: '5', q: '-2', n: '4' })).toEqual([-40])
+  })
+  it('reads 1e-7 as a power of ten', () => {
+    expect(solve('linear-equation', 'x', { a: '1', b: '0', c: '-1e-7' })).toEqual([-1e-7])
+    expect(solve('linear-equation', 'x', { a: '1', b: '0', c: '2e' })).toEqual([Number((2 * Math.E).toPrecision(9))])
   })
 })
 
@@ -198,9 +260,14 @@ describe('library text', () => {
 describe('search', () => {
   const ids = (q: string) => searchFormulas(FORMULAS, q, null, null).map((f) => f.id)
   it('does not care which hyphen or quote was typed', () => {
-    expect(ids('ישר-זווית')).toEqual(ids('ישר זווית')); expect(ids('ישר-זווית')).toContain('pythagoras')
+    expect(ids('ישר זווית')).toEqual(expect.arrayContaining(ids('ישר-זווית'))); expect(ids('ישר-זווית')).toContain('pythagoras')
     expect(ids('שווה-צלעות')).toEqual(['equilateral']); expect(ids('דה-מואבר')).toEqual(['de-moivre'])
     expect(ids('slope-intercept')).toContain('slope-intercept'); expect(ids('bayes’')).toEqual(['bayes'])
+  })
+  it('keeps words joined by a hyphen together', () => {
+    expect(ids('ה־n')).toContain('geometric-term')
+    expect(ids('ה־n').length).toBeLessThan(12)
+    expect(ids('ה-n')).toEqual(ids('ה־n'))
   })
   it('finds every factoring identity by its Hebrew name', () => expect(ids('פירוק לגורמים')).toEqual(['square-sum', 'square-difference', 'difference-squares', 'cubes']))
 })
@@ -220,6 +287,21 @@ describe('own formulas', () => {
     expect(Object.keys(f.graph!.sliders!)).toEqual(['k'])
     expect(formulaTemplate(f)).toBe('x^2 + k')
     expect(formulaLatex(f)).toMatch(/^f/)
+  })
+  it('nor any other function named by one letter', () => {
+    for (const [eq, vars, insert] of [['h(t) = 5t', ['t'], '5t'], ['v(t) = v_0 + a t', ['v_0', 'a', 't'], 'v_0 + a t'], ['P(A) = k/n', ['k', 'n'], 'k/n']] as const) {
+      const f = own(eq)
+      expect(f.equation, eq).toBeUndefined(); expect(f.vars.map((v) => v.name), eq).toEqual(vars); expect(formulaTemplate(f), eq).toBe(insert)
+    }
+    expect(own('v(x) = 2x').graph!.exprs).toEqual(['y = 2x'])
+    // Real products stay solvable.
+    expect(own('a(b + c) = d').equation).toBeDefined(); expect(own('a(b) = a + 1').equation).toBeDefined()
+  })
+  it('a formula for π keeps its letters', () => {
+    const f = own('π = C/d')
+    expect(f.vars.map((v) => v.name)).toEqual(['C', 'd'])
+    const a = solveFor(f, 'C', { d: '10' }, emptyEnv())
+    expect(a.kind === 'solved' && a.result.solutions[0].value).toBeCloseTo(31.4159265, 6)
   })
   it('keeps an edit made to a formula that was deleted meanwhile', () => {
     const { save, remove } = useFormulas.getState()

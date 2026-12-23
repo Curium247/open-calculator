@@ -56,7 +56,8 @@ export function formulaTemplate(f: Formula): string {
 export function searchFormulas(list: readonly Formula[], query: string, level: Level | null, category: Category | null): Formula[] {
   // Hyphens, the Hebrew maqaf and dashes all count as a space, and curly quotes as straight ones.
   const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u05be\u2010-\u2015-]/g, ' ').replace(/[\u2018\u2019\u05f3]/g, "'").replace(/[\u201c\u201d\u05f4]/g, '"').replace(/[\u0300-\u036f\u0591-\u05c7]/g, '')
-  const words = norm(query).split(/\s+/).filter(Boolean)
+  // Words joined by a hyphen stay together: "ה־n" must not match every text with an ה and an n in it.
+  const words = query.split(/\s+/).map((w) => norm(w).trim().replace(/\s+/g, ' ')).filter(Boolean)
   return list.filter((f) => {
     if (level && !f.levels.includes(level)) return false
     if (category && f.category !== category) return false

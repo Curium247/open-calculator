@@ -10,6 +10,7 @@ import { describe, fmt, useT } from '@/i18n'
 import { readNumber } from '@/lib/readNumber'
 import { useEnv } from '@/store/variables'
 import { useSettings } from '@/store/settings'
+import { numberText } from '../formulas/number'
 import { Segmented } from '../common/Segmented'
 import { Steps } from '../common/Steps'
 import { Tex } from '../common/Tex'
@@ -63,18 +64,18 @@ export function SolverTool() {
   )
 }
 
+/** Judged in the form that is solved, so that a field never looks fine while something else is computed. */
+const coefficient = (text: string) => (text.trim() ? readNumber(`(${numberText(text)})`) : null)
+
 function Quadratic() {
   const t = useT()
   const angle = useSettings((s) => s.angle)
   const complex = useSettings((s) => s.complex)
   const [c, setC] = useState({ a: '1', b: '-5', c: '6' })
   const line = useMemo(() => {
-    if (Object.values(c).some((v) => readNumber(v) === null)) return null
+    if (Object.values(c).some((v) => coefficient(v) === null)) return null
     // Kept as typed: 1/3 has to stay 1/3, because a rounded value can turn a double root into two.
-    const p = (v: string) => {
-      const s = normalizeInput(v.trim()).replace(/^([\d.]+)e([+-]?\d+)$/i, '$1E$2')
-      return /^[\d.]+$/.test(s) ? s : `(${s})`
-    }
+    const p = (v: string) => (/^[\d.]+$/.test(v.trim()) ? v.trim() : `(${numberText(v)})`)
     const src = `${p(c.a)}*x^2 + ${p(c.b)}*x + ${p(c.c)} = 0`
     return evaluateLine(src, { vars: {}, exact: {}, broken: {}, angle, complex })
   }, [c, angle, complex])
@@ -83,7 +84,7 @@ function Quadratic() {
     <section className="flex flex-col gap-3 border-t border-line pt-5">
       <h3 className="font-semibold">{t.tools.quad} <span dir="ltr" className="ms-1 font-mono text-sm font-normal text-ink-2">{t.tools.quadHint}</span></h3>
       <div dir="ltr" className="grid grid-cols-3 gap-2">
-        {(['a', 'b', 'c'] as const).map((k) => <label key={k} className="label"><Tex>{k}</Tex><input className="field field-math" value={c[k]} aria-invalid={readNumber(c[k]) === null || undefined} onChange={(e) => setC({ ...c, [k]: e.target.value })} autoComplete="off" /></label>)}
+        {(['a', 'b', 'c'] as const).map((k) => <label key={k} className="label"><Tex>{k}</Tex><input className="field field-math" value={c[k]} aria-invalid={coefficient(c[k]) === null || undefined} onChange={(e) => setC({ ...c, [k]: e.target.value })} autoComplete="off" /></label>)}
       </div>
       {line && <div className="sheet overflow-x-auto overflow-y-hidden rounded-ctl border border-line p-3 text-lg text-accent"><Outcome line={line} /></div>}
       {line && <Steps steps={hintSteps(line, env)} />}

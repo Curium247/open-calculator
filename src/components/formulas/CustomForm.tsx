@@ -20,8 +20,8 @@ export function CustomForm({ initial, onDone }: { initial: CustomFormula | null;
   // Checked in the form it will be saved in, so that a pasted a² + b² = c² is fine.
   const p = parse(normalizeInput(equation))
   const bad = !p.node || hasErrors(p.diagnostics) || p.diagnostics.some((d) => d.code === 'EQ_MISSING_SIDE')
-  // "e = m c^2" would silently mean 2.718… = m c^2.
-  const constant = p.node?.type === 'rel' && p.node.l.type === 'var' && isConstant(p.node.l.name) ? p.node.l.name : null
+  // "e = m c^2" would silently mean 2.718… = m c^2. Formulas for π and φ, such as π = C/d, really are about the constant.
+  const constant = p.node?.type === 'rel' && p.node.l.type === 'var' && isConstant(p.node.l.name) && !['π', 'φ'].includes(p.node.l.name) ? p.node.l.name : null
   const refused = bad || constant !== null
   return (
     <form
